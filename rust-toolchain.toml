@@ -1,0 +1,7 @@
+[toolchain]
+# One version, not a channel: `just lint` denies warnings, and a newer compiler brings
+# new ones. Moving it is a change of its own.
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+# Files is built for this one.
+targets = ["wasm32-wasip2"]
