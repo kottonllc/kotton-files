@@ -4,6 +4,8 @@
 /// What the top of the person's tree is called.
 pub const TOP: &str = "Your files";
 pub const EMPTY: &str = "Nothing here yet.";
+/// What is said of a file that something else deleted first.
+pub const GONE: &str = "This file is no longer here.";
 
 /// A size in decimal units, as other systems print beside a file: `820 bytes`, `2.3 MB`.
 pub fn size(bytes: u64) -> String {
@@ -81,6 +83,8 @@ fn date(days: u64) -> (u64, u64, u64) {
 pub fn not_listed(answer: &str) -> &'static str {
     if refused(answer) {
         "Files is not allowed to look in this folder."
+    } else if answer.starts_with("over the limit: ") {
+        "This folder is over the limit of what Files can list."
     } else {
         "This folder could not be opened."
     }
@@ -88,13 +92,18 @@ pub fn not_listed(answer: &str) -> &'static str {
 
 /// Why a file is still there, from what the store answered.
 pub fn not_deleted(answer: &str) -> &'static str {
-    if answer == "not found" {
-        "This file is no longer here."
+    if gone(answer) {
+        GONE
     } else if refused(answer) {
         "Files is not allowed to delete this."
     } else {
         "This file could not be deleted."
     }
+}
+
+/// Whether the answer to a delete is that there was no such file.
+pub fn gone(answer: &str) -> bool {
+    answer == "not found"
 }
 
 /// Whether the answer is that this app may not: the contract's words, or the kit's for an

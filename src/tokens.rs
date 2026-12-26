@@ -46,7 +46,10 @@ const LENGTHS: &[(&str, u32)] = &[
     ("radius", 10),
     ("row-height", 44),
     ("bar-height", 52),
+    ("path-max", 100),
     ("strip-height", 64),
+    // Four lines and a half, so that a longer name is seen to go on.
+    ("name-max", 98),
     ("button-height", 36),
     ("button-width", 88),
     ("crumb-max", 200),

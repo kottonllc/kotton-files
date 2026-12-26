@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the window shows, and what each click does to it.
 
+use std::rc::Rc;
+
 use crate::words;
 
 /// The most entries asked of the store at once, which is the most it gives.
@@ -18,7 +20,7 @@ pub trait Store {
 }
 
 /// One file or folder.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// From the top of the tree. The top itself is the empty path.
     pub path: String,
@@ -45,6 +47,8 @@ pub enum Strip {
     Asking,
     /// Why it could not be deleted.
     Kept(&'static str),
+    /// It was no longer there to delete, so its row is gone and there is nothing to press.
+    Gone,
 }
 
 /// What is where the list goes.
@@ -71,7 +75,8 @@ pub enum End {
 pub struct Window {
     folder: String,
     /// What has been read of the folder: folders first, then files, each by name.
-    entries: Vec<Entry>,
+    /// Shared, so that drawing the rows again copies none of them.
+    entries: Vec<Rc<Entry>>,
     /// The last entry the store gave, which the next page follows.
     after: Option<String>,
     /// Whether the store may have entries after that one.
@@ -79,8 +84,8 @@ pub struct Window {
     /// How many of `entries` are drawn, at most.
     drawn: usize,
     trouble: Option<&'static str>,
-    /// The path of the selected file.
-    chosen: Option<String>,
+    /// The selected file.
+    chosen: Option<Rc<Entry>>,
     strip: Strip,
 }
 
@@ -119,7 +124,7 @@ impl Window {
             self.after = Some(last.path.clone());
         }
         let last_drawn = self.rows().last().map(|e| e.path.clone());
-        self.entries.extend(page);
+        self.entries.extend(page.into_iter().map(Rc::new));
         self.entries
             .sort_by_cached_key(|e| (!e.is_dir, e.name().to_lowercase(), e.path.clone()));
         self.drawn = last_drawn
@@ -131,8 +136,8 @@ impl Window {
     pub fn press(&mut self, store: &impl Store, path: &str) {
         match self.entries.iter().find(|e| e.path == path) {
             Some(entry) if entry.is_dir => self.open(store, path),
-            Some(_) => {
-                self.chosen = Some(path.to_owned());
+            Some(entry) => {
+                self.chosen = Some(entry.clone());
                 self.strip = Strip::About;
             }
             None => {}
@@ -141,7 +146,9 @@ impl Window {
 
     /// Ask whether to delete the selected file.
     pub fn ask(&mut self) {
-        self.strip = Strip::Asking;
+        if self.strip != Strip::Gone {
+            self.strip = Strip::Asking;
+        }
     }
 
     /// Answer that with no.
@@ -154,14 +161,18 @@ impl Window {
         if self.strip != Strip::Asking {
             return;
         }
-        let Some(path) = self.chosen.clone() else {
+        let Some(file) = self.chosen.clone() else {
             return;
         };
-        match store.delete(&path) {
+        match store.delete(&file.path) {
             Ok(()) => {
-                self.entries.retain(|e| e.path != path);
+                self.entries.retain(|e| e.path != file.path);
                 self.chosen = None;
                 self.strip = Strip::About;
+            }
+            Err(answer) if words::gone(&answer) => {
+                self.entries.retain(|e| e.path != file.path);
+                self.strip = Strip::Gone;
             }
             Err(answer) => self.strip = Strip::Kept(words::not_deleted(&answer)),
         }
@@ -186,7 +197,7 @@ impl Window {
     }
 
     /// The entries that are drawn.
-    pub fn rows(&self) -> &[Entry] {
+    pub fn rows(&self) -> &[Rc<Entry>] {
         &self.entries[..self.drawn.min(self.entries.len())]
     }
 
@@ -208,8 +219,6 @@ impl Window {
 
     /// The selected file, and what the strip says of it. With none there is no strip.
     pub fn strip(&self) -> Option<(&Entry, Strip)> {
-        let path = self.chosen.as_deref()?;
-        let entry = self.entries.iter().find(|e| e.path == path)?;
-        Some((entry, self.strip))
+        Some((self.chosen.as_deref()?, self.strip))
     }
 }

@@ -2,16 +2,20 @@
 
 Files, Kotton's first app: a plain file explorer over what a person keeps. It is a
 WebAssembly component built with the [app kit](https://github.com/kottonllc/kotton-sdk), and
-runs in Kotton's sandbox on its owner's machine.
+runs in Kotton's sandbox on its owner's machine. It has not yet run under a daemon and a real
+store: its tests run against a stand-in for one.
 
 ## What it does
 
 - It opens on the top of the person's files and lists a folder: folders first, then files, by
-  name, each with its size and when it was changed.
+  name. A file shows its size and a folder shows none. Each shows when it was changed, except
+  in a window at most 480 pixels wide, where the date gives its room to the name.
 - A click on a folder opens it. The row above the list shows where the person is, and a click
   on any part of it goes there, or lists the open folder again.
 - A click on a file selects it, and a strip names it and offers Delete. Delete asks once. A
-  file that cannot be deleted says why.
+  file that cannot be deleted says why, and one that is no longer there loses its row.
+- A name is shown with every space it has. A long one is cut off in its row, and the strip shows
+  the whole of it, scrolling past a few lines.
 - A long folder is drawn 200 rows at a time, with `Show more` under them, and read from the
   store at most 1024 entries at a time. The store gives a folder in the order of its names'
   bytes, so in a folder of more than 1024 entries one read later can sort above rows already
@@ -48,8 +52,9 @@ what deleting a file takes.
 
 `just lint` runs every check but the sign-off, which its own workflow holds: the text rules,
 formatting, clippy for this machine and for `wasm32-wasip2`, the tests, and the release build
-with the check that it is a component and reaches only the person's files and its own window.
-`just build` runs the last alone. The component is
+with the check that it is a component and that, of Kotton's own interfaces, it reaches only the
+person's files and its own window. The check also prints the standard WASI interfaces the
+component imports, and does not judge them. `just build` runs the last alone. The component is
 `target/wasm32-wasip2/release/app.wasm`. `rust-toolchain.toml` names the compiler, and
 `cargo install just --locked --version 1.60.0` installs `just`.
 

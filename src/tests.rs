@@ -69,7 +69,7 @@ fn opened(tree: &Tree, folder: &str) -> Window {
 }
 
 fn names(window: &Window) -> Vec<&str> {
-    window.rows().iter().map(Entry::name).collect()
+    window.rows().iter().map(|e| e.name()).collect()
 }
 
 #[test]
@@ -213,7 +213,6 @@ fn a_file_that_cannot_be_deleted_stays_and_says_why() {
     let mut window = opened(&tree, "");
     window.press(&tree, "a.txt");
     for (answer, why) in [
-        ("not found", "This file is no longer here."),
         (
             "permission denied: 'Your files' is read-only",
             "Files is not allowed to delete this.",
@@ -228,6 +227,140 @@ fn a_file_that_cannot_be_deleted_stays_and_says_why() {
         window.delete(&tree);
         assert_eq!(window.strip().unwrap().1, Strip::Kept(why));
         assert_eq!(names(&window), ["a.txt"]);
+    }
+}
+
+#[test]
+fn a_file_that_is_no_longer_there_loses_its_row_and_its_delete() {
+    let tree = tree(&["a.txt", "b.txt"]);
+    let mut window = opened(&tree, "");
+    window.press(&tree, "a.txt");
+    window.ask();
+    tree.broken.set(Some("not found"));
+    window.delete(&tree);
+    assert_eq!(names(&window), ["b.txt"]);
+    let (entry, strip) = window.strip().unwrap();
+    assert_eq!((entry.name(), strip), ("a.txt", Strip::Gone));
+
+    // There is nothing left to ask about.
+    window.ask();
+    assert_eq!(window.strip().unwrap().1, Strip::Gone);
+
+    window.press(&tree, "b.txt");
+    assert_eq!(window.strip().unwrap().1, Strip::About);
+}
+
+#[test]
+fn deleting_the_last_file_leaves_an_empty_folder() {
+    let tree = tree(&["Notes/", "Notes/a.txt"]);
+    let mut window = opened(&tree, "Notes");
+    window.press(&tree, "Notes/a.txt");
+    window.ask();
+    window.delete(&tree);
+    assert_eq!(window.body(), Body::Empty);
+    assert_eq!(window.end(), End::All);
+    assert_eq!(window.strip(), None);
+}
+
+#[test]
+fn a_folder_inside_another_is_paged_by_its_own_entries() {
+    let mut paths: Vec<String> = (0..2500).map(|i| format!("Photos/{i:05}.jpg")).collect();
+    paths.extend(["Photos/".to_owned(), "Zebra.txt".to_owned()]);
+    let tree = tree(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut window = opened(&tree, "");
+    window.press(&tree, "Photos");
+    while window.end() == End::More {
+        window.more(&tree);
+    }
+    let all: Vec<String> = (0..2500).map(|i| format!("{i:05}.jpg")).collect();
+    assert_eq!(names(&window), all);
+    let after = |i: usize| Some(format!("Photos/{i:05}.jpg"));
+    assert_eq!(
+        *tree.asked.borrow(),
+        [None, None, after(PAGE - 1), after(2 * PAGE - 1)]
+    );
+}
+
+#[test]
+fn a_delete_between_pages_skips_and_repeats_nothing() {
+    let mut paths: Vec<String> = (0..1500).map(|i| format!("{i:05}.txt")).collect();
+    let tree = tree(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut window = opened(&tree, "");
+    while window.rows().len() < 1000 {
+        window.more(&tree);
+    }
+    assert_eq!(tree.asked.borrow().len(), 1);
+    // One in the middle, and the one the next page is asked to follow.
+    let last = format!("{:05}.txt", PAGE - 1);
+    for gone in ["00500.txt", &last] {
+        window.press(&tree, gone);
+        window.ask();
+        window.delete(&tree);
+        paths.retain(|p| p != gone);
+    }
+    while window.end() == End::More {
+        window.more(&tree);
+    }
+    assert_eq!(names(&window), paths);
+}
+
+#[test]
+fn a_name_is_kept_as_it_is() {
+    let odd = [
+        "..a.txt",
+        ".hidden",
+        "a  b.txt",
+        "a b.txt",
+        "a.tar.gz",
+        "<b>&amp;.txt",
+    ];
+    let tree = tree(&odd);
+    let mut window = opened(&tree, "");
+    let mut shown = names(&window);
+    shown.sort();
+    let mut sorted = odd;
+    sorted.sort();
+    assert_eq!(shown, sorted);
+
+    // Two names a space apart are two files.
+    window.press(&tree, "a  b.txt");
+    assert_eq!(window.strip().unwrap().0.name(), "a  b.txt");
+    window.ask();
+    window.delete(&tree);
+    assert!(!names(&window).contains(&"a  b.txt"));
+    assert!(names(&window).contains(&"a b.txt"));
+}
+
+#[test]
+fn a_folder_that_is_not_listed_says_why() {
+    for (answer, why) in [
+        (
+            "permission denied: 'x' is not readable",
+            "Files is not allowed to look in this folder.",
+        ),
+        (
+            "over the limit: a path is at most 4096 bytes",
+            "This folder is over the limit of what Files can list.",
+        ),
+        ("not a folder", "This folder could not be opened."),
+    ] {
+        assert_eq!(words::not_listed(answer), why);
+    }
+}
+
+#[test]
+fn a_name_is_drawn_with_its_spaces_and_cannot_push_a_button_away() {
+    let css = style::css();
+    let rule = |of: &str| {
+        let at = css.find(&format!("\n{of}{{")).unwrap();
+        css[at..].split('}').next().unwrap().to_owned()
+    };
+    assert!(rule(".crumb,.name").contains("white-space:pre"));
+    assert!(rule(".about .name").contains("white-space:pre-wrap"));
+    assert!(!rule(".about").contains("display:flex"), "see `SHEET`");
+    for tall in [".about .name", ".path"] {
+        assert!(rule(tall).contains("max-height:"), "{tall}");
+        assert!(rule(tall).contains("overflow-y:auto"), "{tall}");
     }
 }
 

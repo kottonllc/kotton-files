@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The window, drawn with the kit. What it shows is `window`'s to decide.
 
+use std::rc::Rc;
+
 use kotton_sdk::prelude::*;
 
 use crate::store::{now, Tree};
@@ -13,27 +15,12 @@ kotton_sdk::app_state!(Window);
 #[component]
 pub fn Files() -> Element {
     let (folder, path, body) = state(|w| (w.folder().to_owned(), w.path(), w.body()));
-    let last = path.len() - 1;
+    // The path and the list are each a list of one, keyed by the folder, so that both are new
+    // elements in each folder and start at their tops.
     rsx! {
         div { class: "files",
-            div { class: "path", role: "navigation", "aria-label": "Path",
-                for (i , (name , to)) in path.into_iter().enumerate() {
-                    div { key: "{to}", class: "step",
-                        if i > 0 {
-                            Arrow {}
-                        }
-                        div {
-                            class: if i == last { "crumb here" } else { "crumb" },
-                            role: "button",
-                            tabindex: "0",
-                            onclick: {
-                                let to = to.clone();
-                                move |_| update(|w| w.open(&Tree, &to))
-                            },
-                            "{name}"
-                        }
-                    }
-                }
+            for (folder , path) in [(folder.clone(), path)] {
+                Path { key: "{folder}", path }
             }
             match body {
                 Body::Empty => rsx! {
@@ -45,8 +32,6 @@ pub fn Files() -> Element {
                         TryAgain {}
                     }
                 },
-                // A list of one, keyed by the folder, so that each folder's list is a new
-                // element and starts at its top.
                 Body::Rows => rsx! {
                     for folder in [folder] {
                         Rows { key: "{folder}" }
@@ -54,6 +39,32 @@ pub fn Files() -> Element {
                 },
             }
             Chosen {}
+        }
+    }
+}
+
+#[component]
+fn Path(path: Vec<(String, String)>) -> Element {
+    let last = path.len() - 1;
+    rsx! {
+        div { class: "path", role: "navigation", "aria-label": "Path",
+            for (i , (name , to)) in path.into_iter().enumerate() {
+                div { key: "{to}", class: "step",
+                    if i > 0 {
+                        Arrow {}
+                    }
+                    div {
+                        class: if i == last { "crumb here" } else { "crumb" },
+                        role: "button",
+                        tabindex: "0",
+                        onclick: {
+                            let to = to.clone();
+                            move |_| update(|w| w.open(&Tree, &to))
+                        },
+                        "{name}"
+                    }
+                }
+            }
         }
     }
 }
@@ -96,7 +107,7 @@ fn Rows() -> Element {
 }
 
 #[component]
-fn Row(entry: Entry, when: String, chosen: bool) -> Element {
+fn Row(entry: Rc<Entry>, when: String, chosen: bool) -> Element {
     let name = entry.name().to_owned();
     // A folder's own size is not that of what is in it, so it has none here.
     let size = if entry.is_dir {
@@ -105,7 +116,7 @@ fn Row(entry: Entry, when: String, chosen: bool) -> Element {
         words::size(entry.size)
     };
     let is_dir = entry.is_dir;
-    let path = entry.path;
+    let path = entry.path.clone();
     rsx! {
         div {
             class: if chosen { "row chosen" } else { "row" },
@@ -127,12 +138,24 @@ fn Row(entry: Entry, when: String, chosen: bool) -> Element {
 /// The strip about the selected file.
 #[component]
 fn Chosen() -> Element {
-    let Some((name, size, strip)) = state(|w| {
-        w.strip()
-            .map(|(e, strip)| (e.name().to_owned(), words::size(e.size), strip))
+    let Some((path, name, size, strip)) = state(|w| {
+        w.strip().map(|(e, strip)| {
+            let name = e.name().to_owned();
+            (e.path.clone(), name, words::size(e.size), strip)
+        })
     }) else {
         return rsx! {};
     };
+    // Keyed by the file, so that a long name scrolled down leaves the next one at its start.
+    rsx! {
+        for (path , name , size) in [(path, name, size)] {
+            About { key: "{path}", name, size, strip }
+        }
+    }
+}
+
+#[component]
+fn About(name: String, size: String, strip: Strip) -> Element {
     match strip {
         // `Keep` is where `Delete` was, so that a second click in one place deletes nothing.
         Strip::Asking => rsx! {
@@ -154,6 +177,14 @@ fn Chosen() -> Element {
                     tabindex: "0",
                     onclick: move |_| update(|w| w.keep()),
                     "Keep"
+                }
+            }
+        },
+        Strip::Gone => rsx! {
+            div { class: "strip",
+                div { class: "about",
+                    div { class: "name", "{name}" }
+                    div { class: "why", role: "alert", "{words::GONE}" }
                 }
             }
         },
