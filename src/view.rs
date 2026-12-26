@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The window, drawn with the kit. What it shows is `window`'s to decide.
+
+use kotton_sdk::prelude::*;
+
+use crate::store::{now, Tree};
+use crate::tokens::{ACCENT, QUIET, RAISED};
+use crate::window::{Body, End, Entry, Strip, Window};
+use crate::words;
+
+kotton_sdk::app_state!(Window);
+
+#[component]
+pub fn Files() -> Element {
+    let (folder, path, body) = state(|w| (w.folder().to_owned(), w.path(), w.body()));
+    let last = path.len() - 1;
+    rsx! {
+        div { class: "files",
+            div { class: "path", role: "navigation", "aria-label": "Path",
+                for (i , (name , to)) in path.into_iter().enumerate() {
+                    div { key: "{to}", class: "step",
+                        if i > 0 {
+                            Arrow {}
+                        }
+                        div {
+                            class: if i == last { "crumb here" } else { "crumb" },
+                            role: "button",
+                            tabindex: "0",
+                            onclick: {
+                                let to = to.clone();
+                                move |_| update(|w| w.open(&Tree, &to))
+                            },
+                            "{name}"
+                        }
+                    }
+                }
+            }
+            match body {
+                Body::Empty => rsx! {
+                    div { class: "said", "{words::EMPTY}" }
+                },
+                Body::Trouble(why) => rsx! {
+                    div { class: "said", role: "alert",
+                        div { "{why}" }
+                        TryAgain {}
+                    }
+                },
+                // A list of one, keyed by the folder, so that each folder's list is a new
+                // element and starts at its top.
+                Body::Rows => rsx! {
+                    for folder in [folder] {
+                        Rows { key: "{folder}" }
+                    }
+                },
+            }
+            Chosen {}
+        }
+    }
+}
+
+#[component]
+fn Rows() -> Element {
+    let now = now();
+    let (rows, end) = state(|w| (w.rows().to_vec(), w.end()));
+    let chosen = state(|w| w.strip().map(|(e, _)| e.path.clone()));
+    rsx! {
+        div { class: "list", role: "list",
+            for entry in rows {
+                Row {
+                    key: "{entry.path}",
+                    chosen: chosen.as_ref() == Some(&entry.path),
+                    when: entry.modified.map(|at| words::when(at, now)).unwrap_or_default(),
+                    entry: entry.clone(),
+                }
+            }
+            match end {
+                End::All => rsx! {},
+                End::More => rsx! {
+                    div {
+                        class: "row more",
+                        role: "button",
+                        tabindex: "0",
+                        onclick: move |_| update(|w| w.more(&Tree)),
+                        "Show more"
+                    }
+                },
+                End::Trouble(why) => rsx! {
+                    div { class: "cut", role: "alert",
+                        div { "{why}" }
+                        TryAgain {}
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn Row(entry: Entry, when: String, chosen: bool) -> Element {
+    let name = entry.name().to_owned();
+    // A folder's own size is not that of what is in it, so it has none here.
+    let size = if entry.is_dir {
+        String::new()
+    } else {
+        words::size(entry.size)
+    };
+    let is_dir = entry.is_dir;
+    let path = entry.path;
+    rsx! {
+        div {
+            class: if chosen { "row chosen" } else { "row" },
+            role: "button",
+            tabindex: "0",
+            onclick: move |_| update(|w| w.press(&Tree, &path)),
+            if is_dir {
+                FolderIcon {}
+            } else {
+                FileIcon {}
+            }
+            div { class: "name", "{name}" }
+            div { class: "size", "{size}" }
+            div { class: "when", "{when}" }
+        }
+    }
+}
+
+/// The strip about the selected file.
+#[component]
+fn Chosen() -> Element {
+    let Some((name, size, strip)) = state(|w| {
+        w.strip()
+            .map(|(e, strip)| (e.name().to_owned(), words::size(e.size), strip))
+    }) else {
+        return rsx! {};
+    };
+    match strip {
+        // `Keep` is where `Delete` was, so that a second click in one place deletes nothing.
+        Strip::Asking => rsx! {
+            div { class: "strip", role: "alertdialog", "aria-label": "Delete this file?",
+                div { class: "about",
+                    div { class: "name", "{name}" }
+                    div { class: "fact", "Delete this file?" }
+                }
+                div {
+                    class: "button sure",
+                    role: "button",
+                    tabindex: "0",
+                    onclick: move |_| update(|w| w.delete(&Tree)),
+                    "Delete"
+                }
+                div {
+                    class: "button",
+                    role: "button",
+                    tabindex: "0",
+                    onclick: move |_| update(|w| w.keep()),
+                    "Keep"
+                }
+            }
+        },
+        Strip::About | Strip::Kept(_) => rsx! {
+            div { class: "strip",
+                div { class: "about",
+                    div { class: "name", "{name}" }
+                    if let Strip::Kept(why) = strip {
+                        div { class: "why", role: "alert", "{why}" }
+                    } else {
+                        div { class: "fact", "{size}" }
+                    }
+                }
+                div {
+                    class: "button delete",
+                    role: "button",
+                    tabindex: "0",
+                    onclick: move |_| update(|w| w.ask()),
+                    "Delete"
+                }
+            }
+        },
+    }
+}
+
+#[component]
+fn TryAgain() -> Element {
+    rsx! {
+        div {
+            class: "button go",
+            role: "button",
+            tabindex: "0",
+            onclick: move |_| update(|w| w.more(&Tree)),
+            "Try again"
+        }
+    }
+}
+
+// An icon's colours are written into it: a custom property does not resolve inside an SVG.
+
+#[component]
+fn FolderIcon() -> Element {
+    rsx! {
+        svg { class: "icon", view_box: "0 0 24 24", "aria-hidden": "true",
+            path {
+                d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+                fill: ACCENT,
+            }
+        }
+    }
+}
+
+#[component]
+fn FileIcon() -> Element {
+    rsx! {
+        svg { class: "icon", view_box: "0 0 24 24", "aria-hidden": "true",
+            path {
+                d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
+                fill: RAISED,
+                stroke: QUIET,
+                stroke_width: "1.5",
+                stroke_linejoin: "round",
+            }
+        }
+    }
+}
+
+#[component]
+fn Arrow() -> Element {
+    rsx! {
+        svg { class: "arrow", view_box: "0 0 24 24", "aria-hidden": "true",
+            path {
+                d: "M9 6l6 6-6 6",
+                fill: "none",
+                stroke: QUIET,
+                stroke_width: "2",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+            }
+        }
+    }
+}

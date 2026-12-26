@@ -1,0 +1,11 @@
+[app]
+id      = "kotton.files"
+name    = "Files"
+version = "0.1.0"
+# Kept running between calls, so it hears clicks and has a channel to ask for files on.
+kind    = "long-lived"
+
+# The person's whole tree, to read and to write. Writing is what deleting a file takes.
+[capabilities]
+"files.read"  = ["/"]
+"files.write" = ["/"]

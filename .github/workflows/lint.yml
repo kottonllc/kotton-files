@@ -1,0 +1,57 @@
+# Every `uses:` is pinned to a full commit SHA with its version in a trailing comment; do not
+# "update" it back to a tag. Resolved with `git ls-remote --tags`:
+#   https://github.com/actions/checkout | grep 11d5960a  -> v4, v4.4.0
+#   https://github.com/actions/cache    | grep 55cc8345  -> v6, v6.1.0
+
+name: lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Restore what an earlier run compiled
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/just
+            target
+          key: lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '.github/workflows/lint.yml') }}
+          restore-keys: |
+            lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      # Installs the toolchain and components that rust-toolchain.toml names.
+      - run: rustup show
+      - run: just --version 2>/dev/null | grep -qx 'just 1.60.0' || cargo install just --locked --version 1.60.0 --force
+      - run: just lint
+      - name: Keep what this run compiled
+        if: ${{ success() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/just
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

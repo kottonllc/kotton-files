@@ -1,0 +1,29 @@
+[package]
+name = "files"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+# The daemon runs the file called `app.wasm` beside a manifest.
+name = "app"
+# `cdylib` is what emits the component.
+crate-type = ["cdylib"]
+
+# Only the component needs the kit. The tests are this machine's own.
+[target.'cfg(target_family = "wasm")'.dependencies]
+kotton-sdk = { git = "https://github.com/kottonllc/kotton-sdk", rev = "60195d2d3883b252b98d52354bdc5ac289549dfb", features = ["dioxus"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+opt-level = "s"
