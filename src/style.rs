@@ -6,11 +6,15 @@ use crate::tokens;
 /// The window's style sheet, whole.
 pub fn css() -> String {
     format!(
-        "{}\n{SHEET}\n@media (max-width:{}px){{.when{{display:none}}}}",
+        "{}\n{SHEET}\n{DARK}\n@media (max-width:{}px){{.when{{display:none}}}}",
         tokens::css(),
         tokens::NARROW
     )
 }
+
+// An icon is drawn once in each theme's colours, and only the window's theme shows its own.
+const DARK: &str =
+    "@media (prefers-color-scheme:dark){.on-light{display:none}.on-dark{display:block}}";
 
 // A name is drawn with every space it has, since two files can differ by one. Where the whole of
 // it is shown it wraps, and past a height it scrolls, so that no name pushes a button away.
@@ -37,6 +41,7 @@ align-items:center;gap:var(--gap-wide);border-radius:var(--radius);cursor:pointe
 .row:hover{background:var(--hover)}
 .chosen,.chosen:hover{background:var(--chosen)}
 .icon{flex-shrink:0;width:var(--icon);height:var(--icon)}
+.on-dark{display:none}
 .name{flex:1;min-width:0;max-height:calc(1em * var(--leading))}
 .size,.when{flex-shrink:0;text-align:right;white-space:nowrap;\
 font-size:var(--text-small);color:var(--quiet)}

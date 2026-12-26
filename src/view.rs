@@ -6,11 +6,14 @@ use std::rc::Rc;
 use kotton_sdk::prelude::*;
 
 use crate::store::{now, Tree};
-use crate::tokens::{ACCENT, QUIET, RAISED};
+use crate::tokens::{Palette, DARK, LIGHT};
 use crate::window::{Body, End, Entry, Strip, Window};
 use crate::words;
 
 kotton_sdk::app_state!(Window);
+
+// Words in a flex box, such as a button, are in an element of their own. Blitz gives words that lie
+// loose in one their colour once, and they would keep it when the theme changed.
 
 #[component]
 pub fn Files() -> Element {
@@ -24,7 +27,7 @@ pub fn Files() -> Element {
             }
             match body {
                 Body::Empty => rsx! {
-                    div { class: "said", "{words::EMPTY}" }
+                    div { class: "said", div { "{words::EMPTY}" } }
                 },
                 Body::Trouble(why) => rsx! {
                     div { class: "said", role: "alert",
@@ -92,7 +95,7 @@ fn Rows() -> Element {
                         role: "button",
                         tabindex: "0",
                         onclick: move |_| update(|w| w.more(&Tree)),
-                        "Show more"
+                        div { "Show more" }
                     }
                 },
                 End::Trouble(why) => rsx! {
@@ -169,14 +172,14 @@ fn About(name: String, size: String, strip: Strip) -> Element {
                     role: "button",
                     tabindex: "0",
                     onclick: move |_| update(|w| w.delete(&Tree)),
-                    "Delete"
+                    div { "Delete" }
                 }
                 div {
                     class: "button",
                     role: "button",
                     tabindex: "0",
                     onclick: move |_| update(|w| w.keep()),
-                    "Keep"
+                    div { "Keep" }
                 }
             }
         },
@@ -203,7 +206,7 @@ fn About(name: String, size: String, strip: Strip) -> Element {
                     role: "button",
                     tabindex: "0",
                     onclick: move |_| update(|w| w.ask()),
-                    "Delete"
+                    div { "Delete" }
                 }
             }
         },
@@ -218,20 +221,25 @@ fn TryAgain() -> Element {
             role: "button",
             tabindex: "0",
             onclick: move |_| update(|w| w.more(&Tree)),
-            "Try again"
+            div { "Try again" }
         }
     }
 }
 
-// An icon's colours are written into it: a custom property does not resolve inside an SVG.
+// An icon's colours are written into it: a custom property does not resolve inside an SVG, and
+// Blitz reads `currentColor` there only as it first lays the icon out, so one icon would keep its
+// colours when the theme changed. Each is drawn for both themes, and the style sheet shows one.
+const THEMES: [(&str, Palette); 2] = [("on-light", LIGHT), ("on-dark", DARK)];
 
 #[component]
 fn FolderIcon() -> Element {
     rsx! {
-        svg { class: "icon", view_box: "0 0 24 24", "aria-hidden": "true",
-            path {
-                d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-                fill: ACCENT,
+        for (on , palette) in THEMES {
+            svg { class: "icon {on}", view_box: "0 0 24 24", "aria-hidden": "true",
+                path {
+                    d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+                    fill: palette.accent,
+                }
             }
         }
     }
@@ -240,13 +248,15 @@ fn FolderIcon() -> Element {
 #[component]
 fn FileIcon() -> Element {
     rsx! {
-        svg { class: "icon", view_box: "0 0 24 24", "aria-hidden": "true",
-            path {
-                d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
-                fill: RAISED,
-                stroke: QUIET,
-                stroke_width: "1.5",
-                stroke_linejoin: "round",
+        for (on , palette) in THEMES {
+            svg { class: "icon {on}", view_box: "0 0 24 24", "aria-hidden": "true",
+                path {
+                    d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
+                    fill: palette.raised,
+                    stroke: palette.quiet,
+                    stroke_width: "1.5",
+                    stroke_linejoin: "round",
+                }
             }
         }
     }
@@ -255,14 +265,16 @@ fn FileIcon() -> Element {
 #[component]
 fn Arrow() -> Element {
     rsx! {
-        svg { class: "arrow", view_box: "0 0 24 24", "aria-hidden": "true",
-            path {
-                d: "M9 6l6 6-6 6",
-                fill: "none",
-                stroke: QUIET,
-                stroke_width: "2",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
+        for (on , palette) in THEMES {
+            svg { class: "arrow {on}", view_box: "0 0 24 24", "aria-hidden": "true",
+                path {
+                    d: "M9 6l6 6-6 6",
+                    fill: "none",
+                    stroke: palette.quiet,
+                    stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                }
             }
         }
     }

@@ -305,6 +305,135 @@ fn a_delete_between_pages_skips_and_repeats_nothing() {
 }
 
 #[test]
+fn a_file_that_appears_or_leaves_is_seen_without_leaving_the_folder() {
+    let tree = tree(&["Notes/", "Notes/b.txt", "Notes/c.txt"]);
+    let mut window = opened(&tree, "Notes");
+    window.press(&tree, "Notes/c.txt");
+    assert!(!window.refresh(&tree), "nothing had changed");
+
+    tree.paths.borrow_mut().push("Notes/a.txt".to_owned());
+    tree.paths.borrow_mut().push("Notes/d.txt".to_owned());
+    tree.paths.borrow_mut().retain(|p| p != "Notes/b.txt");
+    assert!(window.refresh(&tree));
+    assert_eq!(names(&window), ["a.txt", "c.txt", "d.txt"]);
+    let (entry, strip) = window.strip().unwrap();
+    assert_eq!((entry.name(), strip), ("c.txt", Strip::About));
+    assert_eq!(window.folder(), "Notes");
+    assert_eq!(*tree.asked.borrow(), [None, None, None], "one page each");
+    assert_eq!(window.listings(), 3);
+
+    tree.paths.borrow_mut().retain(|p| p == "Notes/");
+    assert!(window.refresh(&tree));
+    assert_eq!(window.body(), Body::Empty);
+    tree.paths.borrow_mut().push("Notes/e.txt".to_owned());
+    assert!(window.refresh(&tree));
+    assert_eq!(names(&window), ["e.txt"]);
+}
+
+#[test]
+fn a_question_stands_while_its_file_does() {
+    let tree = tree(&["a.txt", "b.txt"]);
+    let mut window = opened(&tree, "");
+    window.press(&tree, "a.txt");
+    window.ask();
+    tree.paths.borrow_mut().push("c.txt".to_owned());
+    window.refresh(&tree);
+    assert_eq!(window.strip().unwrap().1, Strip::Asking);
+
+    tree.paths.borrow_mut().retain(|p| p != "a.txt");
+    window.refresh(&tree);
+    let (entry, strip) = window.strip().unwrap();
+    assert_eq!((entry.name(), strip), ("a.txt", Strip::Gone));
+    window.delete(&tree);
+    assert_eq!(names(&window), ["b.txt", "c.txt"]);
+
+    // A folder of its name is not the file.
+    tree.paths.borrow_mut().push("a.txt/".to_owned());
+    window.refresh(&tree);
+    assert_eq!(window.strip().unwrap().1, Strip::Gone);
+    tree.paths.borrow_mut().retain(|p| p != "a.txt/");
+    tree.paths.borrow_mut().push("a.txt".to_owned());
+    window.refresh(&tree);
+    assert_eq!(window.strip().unwrap().1, Strip::About);
+}
+
+#[test]
+fn reading_again_keeps_the_rows_drawn_and_reads_no_further() {
+    let all: Vec<String> = (0..5000).map(|i| format!("{i:05}.txt")).collect();
+    let tree = tree(&all.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut window = opened(&tree, "");
+    window.refresh(&tree);
+    assert_eq!(window.rows().len(), STEP);
+    assert_eq!(window.end(), End::More);
+
+    while window.rows().len() < 1200 {
+        window.more(&tree);
+    }
+    let last = window.rows().last().unwrap().path.clone();
+    for i in 0..3 {
+        tree.paths.borrow_mut().push(format!("00000 {i}.txt"));
+        tree.asked.borrow_mut().clear();
+        assert!(window.refresh(&tree));
+        assert_eq!(window.rows().last().unwrap().path, last);
+        // Two pages were read before. Three hold them once a file is among them.
+        assert_eq!(tree.asked.borrow().len(), 3);
+    }
+    while window.end() == End::More {
+        window.more(&tree);
+    }
+    let mut all = tree.paths.borrow().clone();
+    all.sort();
+    assert_eq!(names(&window), all, "none is skipped or repeated");
+}
+
+#[test]
+fn a_folder_that_grows_past_a_page_is_still_read_a_part_at_a_time() {
+    let tree = tree(&["a.txt"]);
+    let mut window = opened(&tree, "");
+    tree.paths
+        .borrow_mut()
+        .extend((0..3000).map(|i| format!("b{i:05}.txt")));
+    window.refresh(&tree);
+    assert_eq!(tree.asked.borrow().len(), 2);
+    assert_eq!(window.rows().len(), STEP);
+    assert_eq!(window.end(), End::More);
+    while window.end() == End::More {
+        window.more(&tree);
+    }
+    assert_eq!(window.rows().len(), 3001);
+}
+
+#[test]
+fn rows_that_cannot_be_read_again_stay_and_say_so() {
+    let tree = tree(&["a.txt", "b.txt"]);
+    let mut window = opened(&tree, "");
+    tree.broken.set(Some("the host could not do this"));
+    assert!(window.refresh(&tree));
+    assert!(!window.refresh(&tree), "it is said already");
+    assert_eq!(names(&window), ["a.txt", "b.txt"]);
+    let why = "This folder could not be opened.";
+    assert_eq!(window.end(), End::Trouble(why));
+
+    // To try again reads again.
+    window.more(&tree);
+    assert_eq!(window.end(), End::Trouble(why));
+    tree.broken.set(None);
+    tree.paths.borrow_mut().push("c.txt".to_owned());
+    window.more(&tree);
+    assert_eq!(names(&window), ["a.txt", "b.txt", "c.txt"]);
+    assert_eq!(window.end(), End::All);
+
+    // A folder that never opened is drawn once it can be read.
+    tree.broken.set(Some("the host could not do this"));
+    window.open(&tree, "");
+    assert_eq!(window.body(), Body::Trouble(why));
+    tree.broken.set(None);
+    assert!(window.refresh(&tree));
+    assert_eq!(names(&window), ["a.txt", "b.txt", "c.txt"]);
+    assert_eq!(window.end(), End::All);
+}
+
+#[test]
 fn a_name_is_kept_as_it_is() {
     let odd = [
         "..a.txt",
@@ -403,6 +532,77 @@ fn times_are_how_long_ago_and_then_a_date() {
         (0, "Jan 1, 1970"),
     ] {
         assert_eq!(words::when(modified, now), said, "{modified}");
+    }
+}
+
+#[test]
+fn a_dark_window_changes_every_colour_and_nothing_else() {
+    let css = style::css();
+    let mut dark = css.split("@media (prefers-color-scheme:dark){");
+    let light = dark.next().unwrap();
+    let dark: Vec<&str> = dark.collect();
+    let [colours, icons] = dark[..] else {
+        panic!("{} dark blocks", dark.len());
+    };
+    let properties = |of: &str| -> Vec<(String, String)> {
+        let rule = of.split_once(":root{").unwrap().1;
+        let rule = rule.split('}').next().unwrap();
+        rule.split_terminator(';')
+            .map(|p| p.split_once(':').unwrap())
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect()
+    };
+    let light: Vec<_> = properties(light)
+        .into_iter()
+        .filter(|(_, value)| value.starts_with('#'))
+        .collect();
+    let dark = properties(colours);
+    let names = |of: &[(String, String)]| of.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&light), names(&dark));
+    for ((name, light), (_, dark)) in light.iter().zip(&dark) {
+        assert_ne!(light, dark, "{name}");
+    }
+
+    // One of each icon's two drawings shows.
+    assert!(css.contains("\n.on-dark{display:none}"));
+    assert!(icons.starts_with(".on-light{display:none}.on-dark{display:block}}"));
+}
+
+#[test]
+fn words_are_readable_in_both_themes() {
+    fn light_of(colour: &str) -> f64 {
+        let part = |at: usize| {
+            let c = f64::from(u8::from_str_radix(&colour[at..at + 2], 16).unwrap()) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
+    }
+    for (theme, p) in [("light", tokens::LIGHT), ("dark", tokens::DARK)] {
+        for (word, behind) in [
+            (p.ink, p.ground),
+            (p.ink, p.raised),
+            (p.ink, p.hover),
+            (p.ink, p.chosen),
+            (p.quiet, p.ground),
+            (p.quiet, p.raised),
+            (p.quiet, p.hover),
+            (p.quiet, p.chosen),
+            (p.accent, p.ground),
+            (p.accent, p.hover),
+            (p.accent_ink, p.accent),
+            (p.accent_ink, p.accent_deep),
+            (p.danger, p.raised),
+            (p.danger, p.hover),
+            (p.danger_ink, p.danger),
+        ] {
+            let (a, b) = (light_of(word), light_of(behind));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 4.5, "{theme}: {word} on {behind} is {ratio:.2}");
+        }
     }
 }
 

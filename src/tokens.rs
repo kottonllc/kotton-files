@@ -1,34 +1,87 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Every colour, length and type size Files draws with.
 //!
-//! The greens are the desk's. The rest are the light theme's in kuid's `ui/tokens.css`, which
-//! dresses the frame around this window. There is one palette, because nothing tells an app
-//! which theme the person is in.
+//! The greens are the desk's. The light theme's other colours are the light theme's in kuid's
+//! `ui/tokens.css`, which dresses the frame around this window. The dark theme is the desk's deep
+//! green set, with the same file's dark red.
 
-/// Behind everything.
-pub const GROUND: &str = "#F9F7F6";
-/// The strip about the file that is selected.
-pub const RAISED: &str = "#FFFFFF";
-/// A line between two parts of the window, and a quiet button's outline.
-pub const RULE: &str = "#DED9D5";
-/// Under the pointer.
-pub const HOVER: &str = "#EDEAE7";
-/// Names and sentences.
-pub const INK: &str = "#2A2421";
-/// Sizes, dates and the way back up the path.
-pub const QUIET: &str = "#59524E";
-/// A folder, and the one thing to press.
-pub const ACCENT: &str = "#1F4A3F";
-/// The accent under the pointer.
-pub const ACCENT_DEEP: &str = "#173A31";
-/// A word on the accent.
-pub const ACCENT_INK: &str = "#F3EFE2";
-/// Behind the file that is selected.
-pub const CHOSEN: &str = "#C4D6CC";
-/// Deleting, and why something could not be done.
-pub const DANGER: &str = "#993331";
-/// A word on it.
-pub const DANGER_INK: &str = "#FFFFFF";
+/// One theme's colours.
+pub struct Palette {
+    /// Behind everything.
+    pub ground: &'static str,
+    /// The strip about the file that is selected.
+    pub raised: &'static str,
+    /// A line between two parts of the window, and a quiet button's outline.
+    pub rule: &'static str,
+    /// Under the pointer.
+    pub hover: &'static str,
+    /// Names and sentences.
+    pub ink: &'static str,
+    /// Sizes, dates and the way back up the path.
+    pub quiet: &'static str,
+    /// A folder, and the one thing to press.
+    pub accent: &'static str,
+    /// The accent under the pointer.
+    pub accent_deep: &'static str,
+    /// A word on the accent.
+    pub accent_ink: &'static str,
+    /// Behind the file that is selected.
+    pub chosen: &'static str,
+    /// Deleting, and why something could not be done.
+    pub danger: &'static str,
+    /// A word on it.
+    pub danger_ink: &'static str,
+}
+
+pub const LIGHT: Palette = Palette {
+    ground: "#F9F7F6",
+    raised: "#FFFFFF",
+    rule: "#DED9D5",
+    hover: "#EDEAE7",
+    ink: "#2A2421",
+    quiet: "#59524E",
+    accent: "#1F4A3F",
+    accent_deep: "#173A31",
+    accent_ink: "#F3EFE2",
+    chosen: "#C4D6CC",
+    danger: "#993331",
+    danger_ink: "#FFFFFF",
+};
+
+pub const DARK: Palette = Palette {
+    ground: "#0E211C",
+    raised: "#122822",
+    rule: "#2A4A41",
+    hover: "#16302A",
+    ink: "#F3EFE2",
+    quiet: "#C4D6CC",
+    accent: "#8FD0B4",
+    accent_deep: "#C4D6CC",
+    accent_ink: "#0A1915",
+    chosen: "#2A4A41",
+    danger: "#EE8B83",
+    danger_ink: "#0E0C0B",
+};
+
+impl Palette {
+    /// Each colour, by the name of its custom property.
+    pub fn colours(&self) -> [(&'static str, &'static str); 12] {
+        [
+            ("ground", self.ground),
+            ("raised", self.raised),
+            ("rule", self.rule),
+            ("hover", self.hover),
+            ("ink", self.ink),
+            ("quiet", self.quiet),
+            ("accent", self.accent),
+            ("accent-deep", self.accent_deep),
+            ("accent-ink", self.accent_ink),
+            ("chosen", self.chosen),
+            ("danger", self.danger),
+            ("danger-ink", self.danger_ink),
+        ]
+    }
+}
 
 /// The face kuid carries, and what stands in for a letter it lacks.
 pub const FACE: &str = "\"Geist\", system-ui, sans-serif";
@@ -61,22 +114,18 @@ const LENGTHS: &[(&str, u32)] = &[
     ("text", 15),
 ];
 
-/// The custom properties, as one `:root` rule.
+/// The custom properties: a `:root` rule for the light theme and every length, and one for the
+/// dark theme's colours, which holds while the window is dark.
 pub fn css() -> String {
-    let mut out = String::from(":root{");
+    let rule = |properties: &[(&str, &str)]| {
+        let mut out = String::from(":root{");
+        for (name, value) in properties {
+            out.push_str(&format!("--{name}:{value};"));
+        }
+        out
+    };
+    let mut out = rule(&LIGHT.colours());
     for (name, value) in [
-        ("ground", GROUND),
-        ("raised", RAISED),
-        ("rule", RULE),
-        ("hover", HOVER),
-        ("ink", INK),
-        ("quiet", QUIET),
-        ("accent", ACCENT),
-        ("accent-deep", ACCENT_DEEP),
-        ("accent-ink", ACCENT_INK),
-        ("chosen", CHOSEN),
-        ("danger", DANGER),
-        ("danger-ink", DANGER_INK),
         ("face", FACE),
         ("weight", "400"),
         ("weight-strong", "600"),
@@ -87,6 +136,9 @@ pub fn css() -> String {
     for (name, px) in LENGTHS {
         out.push_str(&format!("--{name}:{px}px;"));
     }
-    out.push('}');
+    let dark = rule(&DARK.colours());
+    out.push_str(&format!(
+        "}}\n@media (prefers-color-scheme:dark){{{dark}}}}}"
+    ));
     out
 }

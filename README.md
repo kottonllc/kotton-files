@@ -21,6 +21,13 @@ store: its tests run against a stand-in for one.
   bytes, so in a folder of more than 1024 entries one read later can sort above rows already
   drawn, and a press of `Show more` can add more than 200 rows.
 - A folder that cannot be read says so, with a way to try again.
+- The folder on show is read again after each click or key in the window, and when the window
+  gains focus, so a file that appeared or left is listed or gone. The rows drawn, the selection
+  and the place scrolled to are kept, and a selected file that left is said to be gone. A row
+  that appears above the ones in sight moves them down by its height. This asks for one page where the folder has fewer than 1024 entries, and otherwise for as many as
+  hold what was read.
+- It is dark in a window whose `prefers-color-scheme` is dark and light in any other, and
+  changes with it.
 
 A file's change reads as how long ago for a week, and then as a date in UTC, because nothing
 tells an app where the person is.
@@ -31,8 +38,10 @@ tells an app where the person is.
   rename and no folder delete, and an app's window has no text field.
 - Open a file, bring files in from the computer, or take them out.
 - Share or search.
-- Follow the dark theme. Nothing tells an app which theme the person is in: the compositor
-  answers `prefers-color-scheme` as light in every window. Files is drawn in light colours.
+- See a change to the folder by itself. The contract tells an app of no change to its files,
+  and the compositor sends no focus event, so the list waits for a click or a key.
+- Show the dark theme under a compositor that leaves every window's `prefers-color-scheme` at
+  light. The one it has does.
 
 ## What it may reach
 
@@ -42,7 +51,7 @@ what deleting a file takes.
 | Path | What it is |
 |---|---|
 | `manifest.toml` | what the app is and what it asks for |
-| `src/tokens.rs` | every colour, length and type size |
+| `src/tokens.rs` | every colour in both themes, length and type size |
 | `src/style.rs` | the layout |
 | `src/window.rs` | what the window shows, and what each click does |
 | `src/words.rs` | sizes, dates and sentences |
