@@ -14,7 +14,7 @@ pub const GONE: &str = "This file is no longer here.";
 
 /// The most characters of a deleted file's folder that its row says. The limit is fixed, because
 /// Files cannot measure its column. A place of up to `PLACE_MAX` characters is shown whole.
-pub const PLACE_MAX: usize = 20;
+pub const PLACE_MAX: usize = 14;
 
 /// Where a deleted file was, as its row says it. A place of at most [`PLACE_MAX`] characters is
 /// shown whole. A longer one of more than one folder becomes "…/" and its last folder. If that,

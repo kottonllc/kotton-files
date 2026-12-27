@@ -666,13 +666,12 @@ fn a_long_place_shows_its_last_folder() {
         (words::TOP, words::TOP),
         ("Documents", "Documents"),
         ("Photos/2026", "Photos/2026"),
-        ("Photos/Trip to the sea", "…/Trip to the sea"),
-        ("Documents/Taxes", "Documents/Taxes"),
-        ("Documents/Taxes of last year", "…/Taxes of last year"),
+        ("Photos/Trip to the sea", "…/Trip to the…"),
+        ("Documents/Taxes", "…/Taxes"),
         // One folder has nothing above it to leave out.
-        ("Receipts from the spring", "Receipts from the s…"),
+        ("Receipts from the spring", "Receipts from…"),
         // The limit is of characters, not bytes.
-        ("Été à la mer/Forêt ébène", "…/Forêt ébène"),
+        ("Été/Forêt ébène", "…/Forêt ébène"),
         ("Été/Forêt noir", "Été/Forêt noir"),
     ] {
         assert_eq!(words::short_place(place), said, "{place}");
@@ -681,13 +680,10 @@ fn a_long_place_shows_its_last_folder() {
 
 #[test]
 fn a_place_of_the_limit_is_shown_whole() {
-    let place = "Photos/Holidays 2026";
+    let place = "Photos/Holiday";
     assert_eq!(place.chars().count(), words::PLACE_MAX);
     assert_eq!(words::short_place(place), place);
-    assert_eq!(
-        words::short_place("Photos/Holidays in 2026"),
-        "…/Holidays in 2026"
-    );
+    assert_eq!(words::short_place("Documents/Taxes"), "…/Taxes");
 }
 
 #[test]
