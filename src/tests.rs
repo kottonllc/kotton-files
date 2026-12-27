@@ -1709,6 +1709,7 @@ fn stand_outside(tree: &Tree, screen: &mut Screen, files: &[(&str, OutsideState,
         at: at(path),
         state: *state,
         saves: 0,
+        beside: None,
         trouble: trouble.map(str::to_owned),
     };
     *tree.outside.borrow_mut() = files.iter().map(standing).collect();
@@ -1731,6 +1732,11 @@ fn told(screen: &Screen) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// What the row of a file says of how it stands outside.
+fn mark(screen: &Screen, path: &str) -> &'static str {
+    screen.stands_outside(path).map_or("", words::row_outside)
+}
+
 /// What the panel says under the selected file of how it stands outside.
 fn note(screen: &Screen) -> &'static str {
     let (file, _) = screen.window.strip().unwrap();
@@ -1750,16 +1756,21 @@ fn each_state_has_its_mark_its_button_and_its_words() {
     let held = "A program is still holding this file’s copy on this computer. Close it there, and \
                 Kotton will remove the copy.";
     for (state, marked, buttons, words) in [
-        (OutsideState::Asking, true, DONE, ""),
-        (OutsideState::NotOpened, false, OPENS, ""),
-        (OutsideState::Open, true, DONE, open),
-        (OutsideState::Closed, false, OPENS, ""),
-        (OutsideState::NotRemoved, false, OPENS, held),
+        (
+            OutsideState::Asking,
+            "Waiting for your answer",
+            &["Export", "Delete"][..],
+            "",
+        ),
+        (OutsideState::NotOpened, "", &OPENS, ""),
+        (OutsideState::Open, "Open in another program", &DONE, open),
+        (OutsideState::Closed, "", &OPENS, ""),
+        (OutsideState::NotRemoved, "", &OPENS, held),
     ] {
         let (tree, mut screen) = notes();
         stand_outside(&tree, &mut screen, &[(A, state, None)]);
-        assert_eq!(screen.is_outside(A), marked, "{state:?}");
-        assert!(!screen.is_outside("a.txt"), "another of that name");
+        assert_eq!(mark(&screen, A), marked, "{state:?}");
+        assert_eq!(mark(&screen, "a.txt"), "", "another of that name");
         assert_eq!(offered(&screen), buttons, "{state:?}");
         assert_eq!(note(&screen), words, "{state:?}");
         assert!(told(&screen).is_empty(), "{state:?}");
@@ -1772,7 +1783,7 @@ fn a_click_asks_to_open_the_selected_file_and_then_says_done() {
     click(&tree, &mut screen, Does::CloseOutside);
     assert!(tree.outside_asks.borrow().is_empty(), "nothing is open");
     click(&tree, &mut screen, Does::OpenOutside);
-    assert!(!screen.is_outside(A) && told(&screen).is_empty());
+    assert!(mark(&screen, A).is_empty() && told(&screen).is_empty());
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
     click(&tree, &mut screen, Does::OpenOutside);
     click(&tree, &mut screen, Does::CloseOutside);
@@ -1839,7 +1850,7 @@ fn a_save_that_did_not_come_back_is_said() {
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, Some(why))]);
     assert_eq!(told(&screen), [("a.txt", why)]);
-    assert!(screen.is_outside(A), "it is still open");
+    assert!(!mark(&screen, A).is_empty(), "it is still open");
 }
 
 #[test]
@@ -1885,8 +1896,88 @@ fn a_file_open_when_files_starts_is_marked() {
         at: at("a.txt"),
         state: OutsideState::Open,
         saves: 1,
+        beside: None,
         trouble: None,
     });
     screen.look(&tree, true);
-    assert!(screen.is_outside("a.txt"));
+    assert_eq!(mark(&screen, "a.txt"), "Open in another program");
+}
+
+#[test]
+fn while_kotton_asks_there_is_nothing_to_be_done_with() {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Asking, None)]);
+    for does in [Does::OpenOutside, Does::CloseOutside] {
+        click(&tree, &mut screen, does);
+    }
+    assert!(tree.outside_asks.borrow().is_empty());
+}
+
+#[test]
+fn an_edit_kept_under_another_name_is_said_once() {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    // The name alone or its path: the last part is said.
+    for beside in ["a (2).txt", "Notes/a (3).txt"] {
+        tree.outside.borrow_mut()[0].beside = Some(beside.to_owned());
+        screen.told_outside(&tree);
+        let [line] = screen.told_of_outside() else {
+            panic!("{:?}", screen.told_of_outside());
+        };
+        let saved = words::last(beside);
+        let says =
+            format!("“a.txt” changed here while it was open. Your edit is saved as “{saved}”.");
+        assert_eq!((&line.says, line.more.as_str()), (&says, ""));
+        assert!(!line.problem);
+
+        // A later save goes to the same name, and closing it changes nothing of that.
+        screen.press(&tree, A);
+        tree.outside.borrow_mut()[0].saves += 1;
+        screen.told_outside(&tree);
+        assert!(screen.told_of_outside().is_empty());
+    }
+    tree.outside.borrow_mut()[0].state = OutsideState::Closed;
+    screen.told_outside(&tree);
+    assert!(screen.told_of_outside().is_empty());
+}
+
+#[test]
+fn a_file_asked_about_or_open_outside_is_not_deleted() {
+    let start = Instant::now();
+    let later = || start + Duration::from_secs(1);
+    for (state, why) in [
+        (
+            OutsideState::Asking,
+            "Kotton is asking whether to open this file in another program. Answer that first, \
+             then delete it.",
+        ),
+        (
+            OutsideState::Open,
+            "This file is open in another program. Choose Done editing first, then delete it.",
+        ),
+    ] {
+        let (tree, mut screen) = notes();
+        stand_outside(&tree, &mut screen, &[(A, state, None)]);
+        screen.act(&tree, Does::Ask, || start);
+        assert!(!asked(&screen), "{state:?}");
+        assert_eq!(told(&screen), [("", why)]);
+        screen.act(&tree, Does::Delete, later);
+        assert!(tree.kept.borrow().is_empty(), "{state:?}");
+
+        // A question asked before the file was opened is taken away, and nothing is deleted.
+        let (tree, mut screen) = notes();
+        screen.act(&tree, Does::Ask, || start);
+        stand_outside(&tree, &mut screen, &[(A, state, None)]);
+        screen.act(&tree, Does::Delete, later);
+        assert!(!asked(&screen), "{state:?}");
+        assert_eq!(told(&screen), [("", why)]);
+        assert!(tree.kept.borrow().is_empty(), "{state:?}");
+
+        // Once it is closed it is deleted as any file is.
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
+        screen.act(&tree, Does::Ask, || start);
+        assert!(asked(&screen));
+        screen.act(&tree, Does::Delete, later);
+        assert_eq!(tree.kept.borrow().len(), 1);
+    }
 }

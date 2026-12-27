@@ -121,6 +121,7 @@ impl Store for Tree {
             },
             state: file.state,
             saves: file.saves,
+            beside: file.beside,
             trouble: file.trouble,
         };
         files.into_iter().map(standing).collect()

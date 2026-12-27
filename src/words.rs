@@ -218,7 +218,7 @@ pub fn not_put_back(answer: &str) -> &'static str {
     }
 }
 
-/// What the panel says of a transfer, or of a file that did not open or come back.
+/// What the panel says of a transfer, or of a file opened in another program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub says: String,
@@ -228,8 +228,42 @@ pub struct Line {
     pub problem: bool,
 }
 
-/// What the row of a file open in another program says.
-pub const OPEN_OUTSIDE: &str = "Open in another program";
+/// What the row of a file says of how it stands in another program.
+pub fn row_outside(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Asking => "Waiting for your answer",
+        OutsideState::Open => "Open in another program",
+        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+    }
+}
+
+/// Why a file is not deleted while it is open in another program, or about to be.
+pub fn not_deleted_yet(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Asking => {
+            "Kotton is asking whether to open this file in another program. Answer that first, \
+             then delete it."
+        }
+        OutsideState::Open => {
+            "This file is open in another program. Choose Done editing first, then delete it."
+        }
+        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+    }
+}
+
+/// What is said where the file had changed here, so that an edit was saved under another name.
+pub fn beside(name: &str, beside: &str) -> Line {
+    Line {
+        says: format!("“{name}” changed here while it was open. Your edit is saved as “{beside}”."),
+        more: String::new(),
+        problem: false,
+    }
+}
+
+/// The last part of a path.
+pub fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
 
 /// What the panel says under a file, of how it stands in another program.
 pub fn outside(state: OutsideState) -> &'static str {
@@ -351,10 +385,7 @@ pub fn trouble(says: &str, more: String) -> Line {
 /// Whether the transfer stopped where it was going, and a sentence for each way that files were
 /// left out. The name of an export is where the file is in the tree, and its last part is said.
 fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
-    let name = |file: &LeftOut| {
-        let name = file.name.rsplit('/').next().unwrap_or_default();
-        format!("“{name}”")
-    };
+    let name = |file: &LeftOut| format!("“{}”", last(&file.name));
     let unnamed = end.left_out_count.saturating_sub(end.left_out.len() as u32);
     let mut said = Vec::new();
     let stopped = end

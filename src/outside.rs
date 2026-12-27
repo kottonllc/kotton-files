@@ -27,6 +27,8 @@ pub struct Standing {
     pub state: OutsideState,
     /// How many saves were brought back.
     pub saves: u32,
+    /// The name its edit was saved under, where the file had changed here meanwhile.
+    pub beside: Option<String>,
     /// Why it was not opened, or why its last save did not come back, in words to show.
     pub trouble: Option<String>,
 }
@@ -62,7 +64,8 @@ impl Outside {
         self.asked = None;
     }
 
-    /// Ask how the files stand, and say whether that is news. A trouble is said once.
+    /// Ask how the files stand, and say whether that is news. A trouble is said once, and so is the
+    /// other name an edit was saved under.
     pub fn hear(&mut self, store: &impl Store) -> bool {
         let mut files = store.outside();
         files.retain(|file| Some(&file.at) != self.asked.as_ref());
@@ -71,9 +74,14 @@ impl Outside {
         }
         for file in &files {
             let before = self.files.iter().find(|before| before.at == file.at);
+            let name = words::last(&file.at.path);
+            if let Some(beside) = &file.beside {
+                if before.is_none_or(|before| before.beside != file.beside) {
+                    self.told.push(words::beside(name, words::last(beside)));
+                }
+            }
             if let Some(why) = &file.trouble {
                 if before.is_none_or(|before| before.trouble != file.trouble) {
-                    let name = file.at.path.rsplit('/').next().unwrap_or_default();
                     self.told.push(words::trouble(name, why.clone()));
                 }
             }
@@ -97,11 +105,13 @@ impl Outside {
         Some(file.state)
     }
 
-    /// Whether a file is open in another program, or the person is being asked about it.
-    pub fn is_open(&self, at: &At) -> bool {
-        matches!(
-            self.state(at),
-            Some(OutsideState::Asking | OutsideState::Open)
-        )
+    /// Whether a file stays where it is for now, since it is open in another program or the person
+    /// is being asked about it. If so, that is said.
+    pub fn keeps(&mut self, at: &At) -> bool {
+        let why = self.state(at).map_or("", words::not_deleted_yet);
+        if !why.is_empty() {
+            self.told.push(words::trouble("", why.to_owned()));
+        }
+        !why.is_empty()
     }
 }

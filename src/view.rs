@@ -156,7 +156,7 @@ fn Rows() -> Element {
                 Row {
                     key: "{entry.path}",
                     chosen: chosen.as_ref() == Some(&entry.path),
-                    outside: state(|s| s.is_outside(&entry.path)),
+                    outside: state(|s| s.stands_outside(&entry.path)).map_or("", words::row_outside),
                     when: entry.modified.map(|at| words::when(at, now)).unwrap_or_default(),
                     entry: entry.clone(),
                 }
@@ -194,7 +194,7 @@ fn more(_: Event<MouseData>) {
 }
 
 #[component]
-fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: bool) -> Element {
+fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: &'static str) -> Element {
     let name = entry.name().to_owned();
     // A folder's own size is not that of what is in it, so it has none here.
     let size = if entry.is_dir {
@@ -216,10 +216,10 @@ fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: bool) -> Element {
             onclick: move |_| update(|s| s.press(&Tree, &path)),
             Icon { shape }
             div { class: "name", "{name}" }
-            if outside {
-                div { class: "cell outside", "aria-label": words::OPEN_OUTSIDE,
+            if !outside.is_empty() {
+                div { class: "cell outside", "aria-label": outside,
                     Icon { shape: Shape::Outside }
-                    div { class: "says", "{words::OPEN_OUTSIDE}" }
+                    div { class: "says", "{outside}" }
                 }
             }
             div { class: "cell size", "{size}" }
@@ -228,7 +228,7 @@ fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: bool) -> Element {
     }
 }
 
-/// What the panel says of a transfer, and of files that did not open outside. It is above what is selected, so that a line which comes or
+/// What the panel says of a transfer, and of files opened in another program. It is above what is selected, so that a line which comes or
 /// goes moves no button there.
 #[component]
 fn Copying() -> Element {

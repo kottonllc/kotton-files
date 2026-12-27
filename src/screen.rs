@@ -100,6 +100,9 @@ impl Screen {
         if does.confirms() && !self.asked.is_some_and(waited) {
             return;
         }
+        if matches!(does, Does::Ask | Does::Delete) && self.keeps() {
+            return;
+        }
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
@@ -153,6 +156,20 @@ impl Screen {
             }
             Err(answer) => self.line = Some(words::unasked(&answer, way)),
         }
+    }
+
+    /// Whether the selected file is not deleted for now, which is then said, and a question about it
+    /// taken away.
+    fn keeps(&mut self) -> bool {
+        let file = match self.window.strip() {
+            Some((file, _)) if self.deleted.is_none() && !file.is_dir => at(&file.path),
+            _ => return false,
+        };
+        let keeps = self.outside.keeps(&file);
+        if keeps {
+            self.window.keep();
+        }
+        keeps
     }
 
     /// Ask that the selected file be opened in another program, or say that the person is done with
@@ -233,28 +250,24 @@ impl Screen {
         self.imports() && file
     }
 
-    /// What is told of files that did not open in another program, or did not come back.
+    /// What is told of files opened in another program: one that did not open or come back, or came
+    /// back under another name, or is not deleted yet.
     pub fn told_of_outside(&self) -> &[Line] {
         self.outside.told()
     }
 
     /// Which can be done with what is selected: to open it in another program, or to be done with it
-    /// there. Neither, with a folder or in Trash.
+    /// there. Neither, with a folder, in Trash, or while the person is being asked.
     pub fn outside(&self) -> Option<Does> {
         let (file, _) = self.window.strip()?;
         if self.deleted.is_some() || file.is_dir {
             return None;
         }
-        Some(if self.is_outside(&file.path) {
-            Does::CloseOutside
-        } else {
-            Does::OpenOutside
-        })
-    }
-
-    /// Whether the row of a file says that it is open in another program.
-    pub fn is_outside(&self, path: &str) -> bool {
-        self.outside.is_open(&at(path))
+        match self.stands_outside(&file.path) {
+            Some(OutsideState::Asking) => None,
+            Some(OutsideState::Open) => Some(Does::CloseOutside),
+            _ => Some(Does::OpenOutside),
+        }
     }
 
     /// How a file stands in another program, or `None` where it was not asked for.
