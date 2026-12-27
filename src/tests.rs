@@ -660,6 +660,53 @@ fn the_question_says_where_a_deleted_file_goes() {
     let (asked, said) = words::delete_now("a.txt");
     assert_eq!(asked, "Delete “a.txt” for good?");
     assert!(said.contains("can’t be undone") && said.contains("when they next sync"));
+    assert!(said.ends_with(" If you use a host, it keeps its sealed copy for now."));
+}
+
+#[test]
+fn a_long_place_shows_its_last_folder() {
+    for (place, said) in [
+        (words::TOP, words::TOP),
+        ("Documents", "Documents"),
+        ("Photos/2026", "Photos/2026"),
+        ("Photos/Trip to the sea", "…/Trip to the sea"),
+        ("Documents/Taxes", "Documents/Taxes"),
+        ("Documents/Taxes of last year", "…/Taxes of last year"),
+        // One folder has nothing above it to leave out.
+        ("Receipts from the spring", "Receipts from the s…"),
+        // The limit is of characters, not bytes.
+        ("Été à la mer/Forêt ébène", "…/Forêt ébène"),
+        ("Été/Forêt noir", "Été/Forêt noir"),
+    ] {
+        assert_eq!(words::short_place(place), said, "{place}");
+    }
+}
+
+#[test]
+fn a_place_of_the_limit_is_shown_whole() {
+    let place = "Photos/Holidays 2026";
+    assert_eq!(place.chars().count(), words::PLACE_MAX);
+    assert_eq!(words::short_place(place), place);
+    assert_eq!(
+        words::short_place("Photos/Holidays in 2026"),
+        "…/Holidays in 2026"
+    );
+}
+
+#[test]
+fn a_place_still_too_long_ends_in_a_mark() {
+    let single = "Receipts from the spring".to_owned();
+    let nested = "Photos/Receipts from the spring".to_owned();
+    for (place, start) in [
+        (single, "Receipts"),
+        (nested, "…/Receipts"),
+        ("写真".repeat(20), "写真"),
+        (format!("a/{}", "🌊".repeat(20)), "…/🌊"),
+    ] {
+        let said = words::short_place(&place);
+        assert!(said.starts_with(start) && said.ends_with('…'), "{said}");
+        assert_eq!(said.chars().count(), words::PLACE_MAX, "{said}");
+    }
 }
 
 #[test]

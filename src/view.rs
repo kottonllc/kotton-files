@@ -352,7 +352,7 @@ fn DeletedRows() -> Element {
 #[component]
 fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Element {
     let id = file.id.clone();
-    let (name, place) = (file.name(), file.place());
+    let (name, place) = (file.name(), words::short_place(file.place()));
     let size = words::size(file.size);
     rsx! {
         div {
@@ -366,7 +366,7 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             }),
             Icon { shape: Shape::File }
             div { class: "name", "{name}" }
-            div { class: "cell place", div { "{place}" } }
+            div { class: "cell place", "{place}" }
             div { class: "cell size", "{size}" }
             div { class: "cell ago", "{ago}" }
             div { class: "cell left", "{left}" }

@@ -28,7 +28,7 @@ store: its tests run against a stand-in for one.
   it.
 - A button that confirms, which is Delete, Delete for good or Keep both, answers only once its
   question has been there for half a second. A click on it before that does nothing, so a double
-  click never confirms. Cancel answers at once.
+  click does not confirm within half a second. Cancel answers at once.
 - Recently deleted is there only where the person's whole tree is Files' to see. Kotton answers
   for no less, and then the sidebar has no such row.
 - A name is shown with every space it has. A long one is cut off in its row, and the panel shows
