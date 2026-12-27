@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use kotton_sdk::look;
 
-use crate::choices::{self, Choice, Does};
+use crate::choices::{self, Does};
 use crate::deleted::{Deleted, Kept, Panel, TRIES};
 use crate::screen::{Go, Screen};
 use crate::window::{Body, End, Entry, Store, Strip, Window, PAGE, STEP};
@@ -911,69 +912,129 @@ fn what_is_in_the_way_is_said_of_the_file_and_of_its_folder() {
     assert_eq!(deleted.panel().unwrap().1, Panel::Taken);
 }
 
-#[test]
-fn a_second_click_in_one_place_never_says_yes() {
-    // From the right edge, how far a button reaches when its words fit the least width.
-    fn reach(choices: &[Choice], at: usize) -> u32 {
-        let least = choices[at..].iter().map(|c| match c.class {
-            "wide" => 2,
-            _ => 1,
-        });
-        least.sum()
-    }
-    let listed = choices::listed;
-    let deleted = choices::deleted;
-    for (panel, opens, question) in [
-        (listed(Strip::About), "Delete", listed(Strip::Asking)),
-        (listed(Strip::Kept("")), "Delete", listed(Strip::Asking)),
-        (deleted(Panel::About), "Delete now", deleted(Panel::Asking)),
-        (
-            deleted(Panel::Failed("")),
-            "Put back",
-            deleted(Panel::Taken),
-        ),
-        (deleted(Panel::About), "Put back", deleted(Panel::Taken)),
-    ] {
-        let opener = panel.iter().position(|c| c.says == opens).unwrap();
-        let last = question.len() - 1;
-        assert_eq!((question.len(), question[last].says), (2, "Cancel"));
-        assert_eq!(question[last].does, Does::Cancel);
-        assert_ne!(question[0].does, Does::Cancel);
-        assert!(
-            reach(question, last) >= reach(panel, opener),
-            "{opens}: a second click could land on {}",
-            question[0].says
-        );
-    }
+/// Each kind of question on a screen of its own, with what opens it and what says yes to it.
+fn questions() -> Vec<(Tree, Screen, Does, Does)> {
+    let there = ["a.txt", "Notes/", "Notes/b.txt"];
+    let shown = |to: Go, select: &str, asks, confirms| {
+        let tree = tree(&there);
+        tree.keep("a.txt");
+        tree.paths.borrow_mut().push("a.txt".to_owned());
+        let mut screen = Screen::default();
+        screen.go(&tree, &to);
+        screen.look(&tree, true);
+        match &mut screen.deleted {
+            Some(deleted) => press(deleted, select),
+            None => screen.window.press(&tree, select),
+        }
+        (tree, screen, asks, confirms)
+    };
+    let top = || Go::Folder(String::new());
+    vec![
+        shown(top(), "a.txt", Does::Ask, Does::Delete),
+        shown(top(), "Notes", Does::AskFolder, Does::Delete),
+        shown(Go::Deleted, "a.txt", Does::Ask, Does::Delete),
+        shown(Go::Deleted, "a.txt", Does::PutBack, Does::KeepBoth),
+    ]
+}
 
-    let css = style::css();
-    assert!(css.contains("\n.bar .button,.choices .button{min-width:var(--choice-width)}"));
-    let wide = "\n.choices .wide{min-width:calc(2 * var(--choice-width) + var(--gap))}";
-    assert!(css.contains(wide));
-    let width = css.split("--choice-width:").nth(1).unwrap();
-    let width: u32 = width.split("px").next().unwrap().parse().unwrap();
-    assert!(width >= 116, "`Delete now` takes 115");
+/// Whether there is a question on show.
+fn asked(screen: &Screen) -> bool {
+    let choices = match &screen.deleted {
+        Some(deleted) => deleted.panel().map(|(_, p)| choices::deleted(p)),
+        None => screen.window.strip().map(|(_, s)| choices::listed(s)),
+    };
+    choices.is_some_and(|c| c.last().is_some_and(|c| c.does == Does::Cancel))
+}
+
+#[test]
+fn a_question_takes_a_yes_only_half_a_second_after_it_is_asked() {
+    let start = Instant::now();
+    let at = |ms| move || start + Duration::from_millis(ms);
+    for (tree, mut screen, asks, confirms) in questions() {
+        let what = format!("{asks:?} then {confirms:?}, {:?}", screen.path().last());
+        let held = |tree: &Tree| (tree.paths.borrow().clone(), tree.kept.borrow().clone());
+        let before = held(&tree);
+        screen.act(&tree, confirms, at(9000));
+        assert_eq!(held(&tree), before, "{what}: nobody asked");
+
+        screen.act(&tree, asks, at(10_000));
+        assert!(asked(&screen), "{what}");
+        for early in [10_000, 10_100, 10_499] {
+            screen.act(&tree, confirms, at(early));
+            assert!(asked(&screen), "{what}: the question stands");
+            assert_eq!(held(&tree), before, "{what}: nothing is done");
+            // What follows each click, key and focus.
+            screen.look(&tree, false);
+        }
+        screen.act(&tree, Does::Cancel, at(10_500));
+        assert!(!asked(&screen), "{what}: it was cancelled");
+
+        // Each question waits for itself, and Cancel for nothing.
+        screen.act(&tree, asks, at(20_000));
+        screen.act(&tree, Does::Cancel, at(20_000));
+        assert!(!asked(&screen), "{what}: Cancel answers at once");
+        assert_eq!(held(&tree), before, "{what}");
+        screen.act(&tree, asks, at(20_100));
+        screen.act(&tree, confirms, at(20_550));
+        assert!(asked(&screen), "{what}: the question before had waited");
+        screen.look(&tree, false);
+        screen.act(&tree, confirms, at(20_700));
+        assert!(!asked(&screen), "{what}: it was answered");
+        assert_ne!(held(&tree), before, "{what}");
+    }
+}
+
+#[test]
+fn a_slow_store_takes_none_of_the_wait() {
+    let (tree, mut screen, asks, confirms) = questions().pop().unwrap();
+    assert_eq!(asks, Does::PutBack);
+    let start = Instant::now();
+    // It takes two seconds to say that the place is taken.
+    let clock = || start + Duration::from_secs(2 * tree.pages.get() as u64);
+    tree.pages.set(0);
+    screen.act(&tree, asks, clock);
+    screen.act(&tree, confirms, || clock() + Duration::from_millis(100));
+    assert!(asked(&screen));
+}
+
+#[test]
+fn every_question_ends_in_cancel() {
+    for question in [
+        choices::listed(Strip::Asking),
+        choices::deleted(Panel::Asking),
+        choices::deleted(Panel::Taken),
+    ] {
+        let does: Vec<Does> = question.iter().map(|c| c.does).collect();
+        assert!(does[0].confirms());
+        assert_eq!(does[1..], [Does::Cancel]);
+    }
 }
 
 #[test]
 fn a_button_acts_on_what_the_window_shows() {
     let tree = tree(&["a.txt"]);
     let mut screen = Screen::default();
+    // Each time it is asked, a second later.
+    let time = Cell::new(Instant::now());
+    let clock = || {
+        time.set(time.get() + Duration::from_secs(1));
+        time.get()
+    };
     screen.go(&tree, &Go::Folder(String::new()));
     screen.window.press(&tree, "a.txt");
     for does in [Does::Ask, Does::Cancel, Does::Delete] {
-        screen.act(&tree, does);
+        screen.act(&tree, does, clock);
     }
     assert_eq!(names(&screen.window), ["a.txt"], "nobody said yes");
-    screen.act(&tree, Does::Ask);
-    screen.act(&tree, Does::Delete);
+    screen.act(&tree, Does::Ask, clock);
+    screen.act(&tree, Does::Delete, clock);
     assert_eq!(screen.window.body(), Body::Empty);
 
     screen.go(&tree, &Go::Deleted);
     tree.paths.borrow_mut().push("a.txt".to_owned());
     let mut act = |all: &[Does]| {
         press(screen.deleted.as_mut().unwrap(), "a.txt");
-        all.iter().for_each(|does| screen.act(&tree, *does));
+        all.iter().for_each(|does| screen.act(&tree, *does, clock));
         let paths = tree.paths.borrow().len();
         (paths, tree.kept.borrow().len())
     };
@@ -983,8 +1044,8 @@ fn a_button_acts_on_what_the_window_shows() {
     tree.keep("a.txt");
     screen.go(&tree, &Go::Deleted);
     press(screen.deleted.as_mut().unwrap(), "a.txt");
-    screen.act(&tree, Does::Ask);
-    screen.act(&tree, Does::Delete);
+    screen.act(&tree, Does::Ask, clock);
+    screen.act(&tree, Does::Delete, clock);
     assert!(tree.kept.borrow().is_empty());
 }
 

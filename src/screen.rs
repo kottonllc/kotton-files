@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The whole window: the sidebar, and beside it a folder or Recently deleted.
 
-use crate::choices::Does;
+use std::time::Instant;
+
+use crate::choices::{Does, WAIT};
 use crate::deleted::Deleted;
 use crate::window::{Store, Window};
 use crate::words;
@@ -28,6 +30,8 @@ pub struct Screen {
     sees_deleted: bool,
     /// What the listings of each Recently deleted that was left add up to.
     left: u64,
+    /// When the last question was asked.
+    asked: Option<Instant>,
 }
 
 impl Screen {
@@ -39,8 +43,16 @@ impl Screen {
         }
     }
 
-    /// Do what a button of the panel says, to what is selected in what the window shows.
-    pub fn act(&mut self, store: &impl Store, does: Does) {
+    /// Do what a button says, to what is selected in what the window shows or to the open folder.
+    ///
+    /// Every question is asked and answered here, and a yes before it has been asked for [`WAIT`]
+    /// does nothing. The `clock` is read after the question is there, so that a slow store takes
+    /// none of that time.
+    pub fn act(&mut self, store: &impl Store, does: Does, clock: impl Fn() -> Instant) {
+        let waited = |asked| clock().duration_since(asked) >= WAIT;
+        if does.confirms() && !self.asked.is_some_and(waited) {
+            return;
+        }
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
@@ -48,10 +60,14 @@ impl Screen {
             (Some(deleted), Does::KeepBoth) => deleted.keep_both(store),
             (Some(deleted), Does::Cancel) => deleted.cancel(),
             (None, Does::Ask) => self.window.ask(),
+            (None, Does::AskFolder) => self.window.ask_folder(),
             (None, Does::Delete) => self.window.delete(store),
             (None, Does::Cancel) => self.window.keep(),
-            // Only a deleted file has these.
-            (None, Does::PutBack | Does::KeepBoth) => {}
+            // Only a folder has the first, and only a deleted file the others.
+            (Some(_), Does::AskFolder) | (None, Does::PutBack | Does::KeepBoth) => {}
+        }
+        if does.asks() {
+            self.asked = Some(clock());
         }
     }
 

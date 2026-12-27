@@ -45,7 +45,7 @@ overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .bin{display:none;padding:0 var(--gap)}
 .bar .button,.choices .button{min-width:var(--choice-width)}
 .bar .bin{min-width:0}
-.choices .wide{min-width:calc(2 * var(--choice-width) + var(--gap))}
+.choices{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .arrow{flex-shrink:0;width:var(--arrow);height:var(--arrow)}
 .list{flex:1;min-height:0;overflow-y:auto;box-sizing:border-box;padding:var(--gap)}
 .size{width:var(--size-width)}

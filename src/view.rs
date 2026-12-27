@@ -2,11 +2,12 @@
 //! The window, drawn with the kit. What it shows is `screen`'s to decide.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
 
-use crate::choices::{self, Choice};
+use crate::choices::{self, Choice, Does};
 use crate::deleted::{Kept, Panel};
 use crate::screen::{Go, Screen};
 use crate::store::{now, Tree};
@@ -120,7 +121,7 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
                 }
             }
             if deletes {
-                Button { says: "Delete folder", onclick: move |_| update(|s| s.window.ask_folder()) }
+                Button { says: "Delete folder", onclick: move |_| act(Does::AskFolder) }
             }
             if state(|s| s.offers_deleted()) {
                 div {
@@ -414,12 +415,16 @@ fn DeletedAbout(file: Rc<Kept>, panel: Panel) -> Element {
     }
 }
 
+fn act(does: Does) {
+    update(|s| s.act(&Tree, does, Instant::now));
+}
+
 #[component]
 fn Choices(choices: &'static [Choice]) -> Element {
     rsx! {
         div { class: "choices",
             for Choice { says , class , does } in choices.iter().copied() {
-                Button { key: "{says}", says, class, onclick: move |_| update(|s| s.act(&Tree, does)) }
+                Button { key: "{says}", says, class, onclick: move |_| act(does) }
             }
         }
     }

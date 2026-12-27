@@ -1,21 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The buttons of the panel under the list, from left to right.
 //!
-//! They end at the panel's right edge, and each is at least one shared width. `Cancel` is the last
-//! of every question and covers the button that asked it, so that a second click in one place
-//! never says yes.
+//! They end at the panel's right edge, and go on to a second line where there is no room for one.
+//! Each is at least one shared width, and `Cancel` is the last of every question.
+
+use std::time::Duration;
 
 use crate::deleted::Panel;
 use crate::window::Strip;
 
-/// What a press does to what is selected.
+/// How long a question has been asked before it takes a yes, so that the second click of a double
+/// click never says it, wherever the buttons are.
+pub const WAIT: Duration = Duration::from_millis(500);
+
+/// What a press does to what is selected, or to the open folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Does {
     Ask,
+    AskFolder,
     Delete,
     PutBack,
     KeepBoth,
     Cancel,
+}
+
+impl Does {
+    /// Whether it can open a question.
+    pub fn asks(self) -> bool {
+        matches!(self, Does::Ask | Does::AskFolder | Does::PutBack)
+    }
+
+    /// Whether it says yes to one.
+    pub fn confirms(self) -> bool {
+        matches!(self, Does::Delete | Does::KeepBoth)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,15 +78,7 @@ pub fn deleted(panel: Panel) -> &'static [Choice] {
                 ]
             }
         }
-        // `Put back` is the second from the right, so this one is as wide as two.
-        Panel::Taken => {
-            const {
-                &[
-                    choice("Keep both", "primary", Does::KeepBoth),
-                    choice("Cancel", "wide", Does::Cancel),
-                ]
-            }
-        }
+        Panel::Taken => const { &[choice("Keep both", "primary", Does::KeepBoth), CANCEL] },
         Panel::Gone => &[],
     }
 }

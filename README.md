@@ -26,6 +26,9 @@ store: its tests run against a stand-in for one.
   now there, Files says so and offers to keep both, the returned one under a second name such as
   `letter (2).pdf`, of which it tries twenty. Delete now asks first, and there is no way back from
   it.
+- A button that confirms, which is Delete, Delete for good or Keep both, answers only once its
+  question has been there for half a second. A click on it before that does nothing, so a double
+  click never confirms. Cancel answers at once.
 - Recently deleted is there only where the person's whole tree is Files' to see. Kotton answers
   for no less, and then the sidebar has no such row.
 - A name is shown with every space it has. A long one is cut off in its row, and the panel shows
@@ -71,7 +74,7 @@ what deleting a file takes.
 | `src/style.rs` | the layout beyond the kit's |
 | `src/screen.rs` | the sidebar, and which of the next two the window shows |
 | `src/window.rs`, `src/deleted.rs` | a folder and Recently deleted: what each shows, and what each click does |
-| `src/choices.rs` | the buttons for what is selected, and their order |
+| `src/choices.rs` | the buttons for what is selected, their order, and how long a question waits for a yes |
 | `src/words.rs` | sizes, dates and sentences |
 | `src/view.rs`, `src/store.rs`, `src/app.rs` | the window, the files and the exports, through the kit |
 

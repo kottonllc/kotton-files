@@ -19,7 +19,7 @@ const LENGTHS: &[(&str, u32)] = &[
     ("when-width", 112),
     ("days-width", 88),
     ("arrow", 12),
-    // `Delete now`, the widest button that asks a question in its own place, takes 115.
+    // `Delete now`, the widest button that asks a question in the panel, takes 115.
     ("choice-width", 116),
 ];
 
