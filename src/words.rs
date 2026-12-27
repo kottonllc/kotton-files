@@ -363,7 +363,7 @@ fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
                 not_reached += 1;
                 continue;
             }
-            LeftOutReason::TooLarge => "is over 8 GB",
+            LeftOutReason::TooLarge => "is too large",
             LeftOutReason::NotAFile => "is not a file",
             LeftOutReason::NotReadable => "could not be read",
             LeftOutReason::NameNotUsable if imports => "has a name Kotton can’t use",

@@ -1499,7 +1499,7 @@ fn files_left_out_are_named_with_the_reason_and_drawn_as_a_problem() {
     assert_eq!(
         said_of(BringingIn, ended(9, &left)),
         trouble(
-            "Imported 9 of 12. 3 could not be brought in: “a.mov” is over 8 GB; \
+            "Imported 9 of 12. 3 could not be brought in: “a.mov” is too large; \
              “notes” is not a file; “c.pdf” could not be read."
         )
     );
@@ -1567,7 +1567,7 @@ fn a_place_that_takes_no_more_says_where_it_stopped() {
         said_of(BringingIn, ended(0, &left)),
         trouble(
             "Imported 0 of 2, then stopped: Kotton could not keep “d.mov”. \
-             This device may be out of space. 1 could not be brought in: “a.mov” is over 8 GB."
+             This device may be out of space. 1 could not be brought in: “a.mov” is too large."
         )
     );
     // Only so many are named, and the rest are counted.
@@ -1648,6 +1648,26 @@ fn the_last_result_is_not_said_of_the_next_ask() {
     stands(&tree, &mut screen, BringingIn, over(1));
     let words = "Imported 1 file. The original is still on your computer.";
     assert_eq!(said(&screen), fine(words));
+}
+
+#[test]
+fn a_refusal_that_comes_after_the_ask_was_taken_is_said() {
+    let why = "This computer has no file picker Kotton can open.";
+    for (does, way) in [(Does::Import, BringingIn), (Does::Export, SavingOut)] {
+        let (tree, mut screen) = notes();
+        let last = TransferState::Over(ended(12, &[]));
+        stands(&tree, &mut screen, way, last);
+        click(&tree, &mut screen, does);
+        assert_eq!(said(&screen), None, "neither the last result nor this one");
+        let refused = TransferState::Over(TransferOutcome {
+            picked: false,
+            refused: Some(why.to_owned()),
+            ..ended(0, &[])
+        });
+        stands(&tree, &mut screen, way, refused);
+        assert_eq!(said(&screen), trouble(why));
+        assert!(screen.imports() && screen.exports(), "to be asked again");
+    }
 }
 
 #[test]
