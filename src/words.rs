@@ -1,11 +1,93 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
+use crate::deleted::Kept;
+
 /// What the top of the person's tree is called.
 pub const TOP: &str = "Your files";
 pub const EMPTY: &str = "Nothing here yet.";
+/// What the screen of deleted files is called.
+pub const DELETED: &str = "Recently deleted";
+pub const NOTHING_DELETED: &str = "Nothing deleted. Files you delete are kept here for 30 days.";
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
+
+/// What is asked before a file or a folder is deleted, and what comes of it. What is kept of a
+/// folder is the files that were in it.
+pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
+    if is_dir {
+        (
+            format!("Delete “{name}” and everything in it?"),
+            "Its files move to Recently deleted and are kept for 30 days.",
+        )
+    } else {
+        (
+            format!("Delete “{name}”?"),
+            "It moves to Recently deleted and is kept for 30 days.",
+        )
+    }
+}
+
+/// What is asked before a deleted file is deleted for good.
+pub fn delete_now(name: &str) -> (String, &'static str) {
+    (
+        format!("Delete “{name}” for good?"),
+        "This can’t be undone. It is removed from this device now, and from your other devices \
+         when they next sync.",
+    )
+}
+
+/// What is asked where a deleted file cannot go back. What is there now can be under its name, or
+/// where its folder was.
+pub fn taken(file: &Kept) -> (String, &'static str) {
+    (
+        format!(
+            "“{}” can’t go back to “{}”: something else is there now.",
+            file.name(),
+            file.place()
+        ),
+        "Keep both tries to put it back under a second name.",
+    )
+}
+
+/// The `n`th name for a file whose own is taken: `letter (2).pdf`. What follows the last dot
+/// stays last, and a dot that begins a name is part of it.
+pub fn another(name: &str, n: u32) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, kind)) if !stem.is_empty() => format!("{stem} ({n}).{kind}"),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+/// How long ago a file was deleted, both times in seconds since the Unix epoch. A day is
+/// twenty-four hours, since nothing tells an app when the person's own begins.
+pub fn deleted(at: u64, now: u64) -> String {
+    match now.saturating_sub(at) / DAY {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        days => format!("{days} days ago"),
+    }
+}
+
+/// How long until a deleted file goes for good, a part of a day counted as one.
+pub fn left(expires: u64, now: u64) -> String {
+    match expires.saturating_sub(now).div_ceil(DAY) {
+        0 => "Gone today".to_owned(),
+        1 => "1 day left".to_owned(),
+        days => format!("{days} days left"),
+    }
+}
+
+/// Everything about a deleted file that its row says, for a window with no room for it all.
+pub fn about_deleted(file: &Kept, now: u64) -> String {
+    format!(
+        "{} · {} · Deleted {} · {}",
+        file.place(),
+        size(file.size),
+        deleted(file.deleted, now).to_lowercase(),
+        left(file.expires, now)
+    )
+}
 
 /// A size in decimal units, as other systems print beside a file: `820 bytes`, `2.3 MB`.
 pub fn size(bytes: u64) -> String {
@@ -27,6 +109,8 @@ pub fn size(bytes: u64) -> String {
     format!("{}.{} TB", tenths / 10, tenths % 10)
 }
 
+const DAY: u64 = 24 * 60 * 60;
+
 /// When a file was changed, both times in seconds since the Unix epoch: how long ago for a
 /// week, and then the date, with its year if that is not this one.
 ///
@@ -35,7 +119,6 @@ pub fn size(bytes: u64) -> String {
 pub fn when(modified: u64, now: u64) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
-    const DAY: u64 = 24 * HOUR;
     let ago = now.saturating_sub(modified);
     let some = |n: u64, one: &str, many: &str| {
         if n == 1 {
@@ -90,12 +173,34 @@ pub fn not_listed(answer: &str) -> &'static str {
     }
 }
 
-/// Why a file is still there, from what the store answered.
-pub fn not_deleted(answer: &str) -> &'static str {
+/// Why the deleted files are not listed, from what the store answered.
+pub fn deleted_not_listed(answer: &str) -> &'static str {
+    if refused(answer) {
+        "Files is not allowed to see what was deleted."
+    } else {
+        "What was deleted could not be read."
+    }
+}
+
+pub const NOT_PUT_BACK: &str = "This file could not be put back.";
+
+/// Why a deleted file was not put back, from what the store answered.
+pub fn not_put_back(answer: &str) -> &'static str {
+    if refused(answer) {
+        "Files is not allowed to put this back."
+    } else {
+        NOT_PUT_BACK
+    }
+}
+
+/// Why a file or a folder is still there, from what the store answered.
+pub fn not_deleted(answer: &str, is_dir: bool) -> &'static str {
     if gone(answer) {
         GONE
     } else if refused(answer) {
         "Files is not allowed to delete this."
+    } else if is_dir {
+        "This folder could not be deleted."
     } else {
         "This file could not be deleted."
     }
@@ -108,6 +213,6 @@ pub fn gone(answer: &str) -> bool {
 
 /// Whether the answer is that this app may not: the contract's words, or the kit's for an
 /// app that was given no files at all.
-fn refused(answer: &str) -> bool {
+pub fn refused(answer: &str) -> bool {
     answer.starts_with("permission denied") || answer.starts_with("no file capability")
 }

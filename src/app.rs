@@ -2,16 +2,18 @@
 //! Files as the contract sees it.
 
 use kotton_sdk::_generated::kotton::app::surface::{InputEvent, PointerKind};
+use kotton_sdk::look;
 use kotton_sdk::prelude::*;
 use kotton_sdk::surface::Surface;
 
+use crate::screen::Go;
 use crate::store::Tree;
 use crate::style;
 use crate::view::{mutate, state, Files};
 
 struct App;
 
-/// Whether the folder is read again after this event. Nothing tells an app that a folder
+/// Whether what is shown is read again after this event. Nothing tells an app that a folder
 /// changed, so Files looks when the person turns to its window or does something in it: once for
 /// each click or key let go, and not for a pointer passing over.
 fn looks_again(event: &InputEvent) -> bool {
@@ -27,8 +29,11 @@ fn looks_again(event: &InputEvent) -> bool {
 impl Guest for App {
     fn on_launch(first: Surface, _args: Vec<(String, String)>) -> Result<(), String> {
         let surface = surface_ref(first);
-        commit_css(&*surface, &style::css());
-        mutate(|window| window.open(&Tree, ""));
+        commit_css(&*surface, &(look::css() + &style::css()));
+        mutate(|screen| {
+            screen.go(&Tree, &Go::Folder(String::new()));
+            screen.look(&Tree, true);
+        });
         init_vdom(surface.clone(), Files);
         kotton_sdk::state::register_rerender(rerender);
         commit_component(&surface, Files);
@@ -37,12 +42,13 @@ impl Guest for App {
 
     fn on_input(surface: &Surface, event: InputEvent) {
         let looks = looks_again(&event);
-        let listed = state(|window| window.listings());
+        let listed = state(|screen| screen.listings());
         route_input(surface, event);
         // After the click, so that no row moves under it.
-        if looks && state(|window| window.listings()) == listed {
+        if looks {
+            let just_read = state(|screen| screen.listings()) != listed;
             let mut changed = false;
-            mutate(|window| changed = window.refresh(&Tree));
+            mutate(|screen| changed = screen.look(&Tree, just_read));
             if changed {
                 rerender();
             }

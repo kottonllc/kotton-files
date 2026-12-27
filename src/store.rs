@@ -3,8 +3,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kotton_sdk::fs;
+use kotton_sdk::fs::{self, PutBackAsk};
 
+use crate::deleted::Kept;
 use crate::window::{Entry, Store, PAGE};
 use crate::words;
 
@@ -32,9 +33,53 @@ impl Store for Tree {
             .collect())
     }
 
+    fn is_folder(&self, path: &str) -> bool {
+        fs::on_root(|root| root.list_entries(path, None, 1)).is_ok()
+    }
+
     fn delete(&self, file: &str) -> Result<(), String> {
         fs::on_root(|root| root.delete_file(file))
-            .inspect_err(|e| eprintln!("files: delete-file: {}", words::not_deleted(e)))
+            .inspect_err(|e| eprintln!("files: delete-file: {}", words::not_deleted(e, false)))
+    }
+
+    fn delete_folder(&self, folder: &str) -> Result<(), String> {
+        fs::on_root(|root| root.delete_dir(folder))
+            .inspect_err(|e| eprintln!("files: delete-dir: {}", words::not_deleted(e, true)))
+    }
+
+    // Not printed when it is refused: that is how Files learns it may not, and not a fault.
+    fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
+        let page = fs::on_root(|root| root.list_deleted(after, limit as u32));
+        Ok(page
+            .inspect_err(|e| {
+                if !words::refused(e) {
+                    eprintln!("files: list-deleted: {}", words::deleted_not_listed(e));
+                }
+            })?
+            .into_iter()
+            .map(|file| Kept {
+                id: file.id,
+                path: file.name,
+                size: file.size,
+                deleted: file.deleted,
+                expires: file.expires,
+            })
+            .collect())
+    }
+
+    fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String> {
+        let ask = PutBackAsk {
+            id: id.to_owned(),
+            other_name: other_name.map(str::to_owned),
+        };
+        fs::on_root(|root| root.put_back(&[ask]))
+            .map(|left| left.is_empty())
+            .inspect_err(|e| eprintln!("files: put-back: {}", words::not_put_back(e)))
+    }
+
+    fn delete_now(&self, id: &str) -> Result<(), String> {
+        fs::on_root(|root| root.delete_now(&[id.to_owned()]))
+            .inspect_err(|e| eprintln!("files: delete-now: {}", words::not_deleted(e, false)))
     }
 }
 

@@ -1,72 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! How the window is laid out. Every colour and length is a token's.
+//! How the window is laid out, beyond the look Kotton's screens share. Every colour and length
+//! is a token's, the kit's or Files' own.
+
+use kotton_sdk::look;
 
 use crate::tokens;
 
-/// The window's style sheet, whole.
+// The end of a path says the most, so a place too long for its column loses its start. A margin
+// takes the room that is left over, which keeps a short one at the left, and is nothing once there
+// is none.
+
+/// Files' own rules, which follow the kit's.
 pub fn css() -> String {
+    // Beside the sidebar a list is narrower than its window by that much.
+    let beside = look::SIDEBAR + tokens::NO_WHEN;
     format!(
-        "{}\n{SHEET}\n{DARK}\n@media (max-width:{}px){{.when{{display:none}}}}",
+        "{}\n{SHEET}\n\
+         @media (max-width:{}px){{.when{{display:none}}}}\n\
+         @media (max-width:{}px){{.bin{{display:flex}}}}\n\
+         @media (min-width:{}px) and (max-width:{beside}px){{.when{{display:none}}}}\n\
+         @media (max-width:{}px){{.deleted .size{{display:none}}}}\n\
+         @media (max-width:{}px){{.deleted .ago{{display:none}}}}",
         tokens::css(),
-        tokens::NARROW
+        tokens::NO_WHEN,
+        look::NARROW,
+        look::NARROW + 1,
+        tokens::NO_SIZE,
+        tokens::NO_DELETED,
     )
 }
 
-// An icon is drawn once in each theme's colours, and only the window's theme shows its own.
-const DARK: &str =
-    "@media (prefers-color-scheme:dark){.on-light{display:none}.on-dark{display:block}}";
-
-// A name is drawn with every space it has, since two files can differ by one. Where the whole of
-// it is shown it wraps, and past a height it scrolls, so that no name pushes a button away.
-// `.about` is a block because Blitz sizes a flex column by a child's height before its cap.
 const SHEET: &str = "\
-html,body{margin:0;width:100%;height:100%;background:var(--ground)}
-.files{box-sizing:border-box;width:100%;height:100%;display:flex;flex-direction:column;\
-overflow:hidden;font-family:var(--face);font-size:var(--text);font-weight:var(--weight);\
-line-height:var(--leading);color:var(--ink);cursor:default}
-.path{flex-shrink:0;box-sizing:border-box;min-height:var(--bar-height);\
-max-height:var(--path-max);overflow-y:auto;\
+.bar{flex-shrink:0;box-sizing:border-box;min-height:var(--bar-height);padding-right:var(--pad);\
+display:flex;align-items:center;gap:var(--gap);border-bottom:var(--hair) solid var(--rule)}
+.path{flex:1;min-width:0;box-sizing:border-box;max-height:var(--path-max);overflow-y:auto;\
 padding:var(--gap) var(--pad);display:flex;flex-wrap:wrap;align-items:center;\
-gap:var(--gap-small);border-bottom:var(--hair) solid var(--rule)}
+gap:var(--gap-small)}
 .step{display:flex;align-items:center;gap:var(--gap-small)}
 .crumb{max-width:var(--crumb-max);padding:var(--gap-small) var(--gap);\
-border-radius:var(--radius);color:var(--quiet);cursor:pointer}
+border-radius:var(--radius);color:var(--quiet);cursor:pointer;\
+overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .crumb:hover{background:var(--hover)}
 .here{color:var(--ink);font-weight:var(--weight-strong)}
-.crumb,.name{overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.bin{display:none;padding:0 var(--gap)}
+.bar .button,.choices .button{min-width:var(--choice-width)}
+.bar .bin{min-width:0}
+.choices{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .arrow{flex-shrink:0;width:var(--arrow);height:var(--arrow)}
 .list{flex:1;min-height:0;overflow-y:auto;box-sizing:border-box;padding:var(--gap)}
-.row{box-sizing:border-box;height:var(--row-height);padding:0 var(--gap-wide);display:flex;\
-align-items:center;gap:var(--gap-wide);border-radius:var(--radius);cursor:pointer}
-.row:hover{background:var(--hover)}
-.chosen,.chosen:hover{background:var(--chosen)}
-.icon{flex-shrink:0;width:var(--icon);height:var(--icon)}
-.on-dark{display:none}
-.name{flex:1;min-width:0;max-height:calc(1em * var(--leading))}
-.size,.when{flex-shrink:0;text-align:right;white-space:nowrap;\
-font-size:var(--text-small);color:var(--quiet)}
 .size{width:var(--size-width)}
 .when{width:var(--when-width)}
+.ago,.left{width:var(--days-width)}
+.place{flex:1;min-width:0;display:flex;justify-content:flex-end;overflow:hidden;white-space:pre}
+.place div{flex-shrink:0;margin-right:auto}
+.deleted .name{flex-grow:2}
 .more{justify-content:center;color:var(--accent);font-weight:var(--weight-strong)}
-.said{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;\
-justify-content:center;gap:var(--pad);padding:var(--pad);text-align:center;\
-color:var(--quiet)}
 .cut{display:flex;align-items:center;justify-content:center;gap:var(--gap-wide);\
-padding:var(--gap-wide);color:var(--quiet)}
-.strip{flex-shrink:0;box-sizing:border-box;min-height:var(--strip-height);\
-padding:var(--gap-wide) var(--pad);display:flex;align-items:center;gap:var(--gap);\
-background:var(--raised);border-top:var(--hair) solid var(--rule)}
-.about{flex:1;min-width:0}
-.about .name{font-weight:var(--weight-strong);white-space:pre-wrap;\
-overflow-wrap:anywhere;max-height:var(--name-max);overflow-y:auto}
-.fact{font-size:var(--text-small);color:var(--quiet)}
-.why{font-size:var(--text-small);color:var(--danger)}
-.button{flex-shrink:0;box-sizing:border-box;height:var(--button-height);\
-min-width:var(--button-width);padding:0 var(--pad);display:flex;align-items:center;\
-justify-content:center;border-radius:var(--radius);border:var(--hair) solid var(--rule);\
-font-weight:var(--weight-strong);white-space:nowrap;cursor:pointer}
-.button:hover{background:var(--hover)}
-.go{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.go:hover{background:var(--accent-deep)}
-.delete{color:var(--danger)}
-.sure,.sure:hover{background:var(--danger);border-color:var(--danger);color:var(--danger-ink)}";
+padding:var(--gap-wide);color:var(--quiet)}";
