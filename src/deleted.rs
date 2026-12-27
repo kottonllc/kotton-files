@@ -53,6 +53,21 @@ pub enum Panel {
     Gone,
 }
 
+/// Whether a deleted file is in the store's list, read as far as it or to the end.
+fn still_kept(store: &impl Store, id: &str) -> Result<bool, String> {
+    let mut after: Option<String> = None;
+    loop {
+        let page = store.deleted(after.as_deref(), PAGE)?;
+        if page.iter().any(|file| file.id == id) {
+            return Ok(true);
+        }
+        match page.last() {
+            Some(last) if page.len() >= PAGE => after = Some(last.id.clone()),
+            _ => return Ok(false),
+        }
+    }
+}
+
 /// The list of what was deleted, newest first.
 #[derive(Debug, Default)]
 pub struct Deleted {
@@ -150,12 +165,16 @@ impl Deleted {
         };
         match store.put_back(&file.id, None) {
             Ok(true) => self.lose(&file),
-            Ok(false) => {
-                // It was left because its place is taken, or because it is no longer kept, and
-                // the list says which.
-                self.panel = Panel::Taken;
-                self.refresh(store);
-            }
+            // It was left because its place is taken, or because it is no longer kept, and the
+            // list says which.
+            Ok(false) => match still_kept(store, &file.id) {
+                Ok(true) => self.panel = Panel::Taken,
+                Ok(false) => {
+                    self.files.retain(|f| f.id != file.id);
+                    self.panel = Panel::Gone;
+                }
+                Err(_) => self.panel = Panel::Failed(words::NOT_PUT_BACK),
+            },
             Err(answer) => self.panel = Panel::Failed(words::not_put_back(&answer)),
         }
     }

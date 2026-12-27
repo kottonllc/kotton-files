@@ -6,7 +6,8 @@ use std::rc::Rc;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
 
-use crate::deleted::{self, Kept, Panel};
+use crate::choices::{self, Choice};
+use crate::deleted::{Kept, Panel};
 use crate::screen::{Go, Screen};
 use crate::store::{now, Tree};
 use crate::window::{Body, End, Entry, Strip};
@@ -237,27 +238,20 @@ fn About(entry: Entry, strip: Strip) -> Element {
     } else {
         words::size(entry.size)
     };
+    let choices = choices::listed(strip);
     match strip {
-        // `Cancel` is where `Delete` was, so that a second click in one place deletes nothing.
         Strip::Asking => rsx! {
-            Question { asks: words::delete(&name, entry.is_dir),
-                Button {
-                    says: "Delete",
-                    class: "primary",
-                    onclick: move |_| update(|s| s.window.delete(&Tree)),
-                }
-                Button { says: "Cancel", onclick: move |_| update(|s| s.window.keep()) }
-            }
+            Question { asks: words::delete(&name, entry.is_dir), choices }
         },
         Strip::Gone => rsx! {
-            Told { name, detail: "", problem: words::GONE }
+            Told { name, detail: "", problem: words::GONE, choices }
         },
         Strip::About | Strip::Kept(_) => rsx! {
             Told {
                 name,
                 detail: size,
                 problem: if let Strip::Kept(why) = strip { why } else { "" },
-                Button { says: "Delete", onclick: move |_| update(|s| s.window.ask()) }
+                choices,
             }
         },
     }
@@ -265,7 +259,12 @@ fn About(entry: Entry, strip: Strip) -> Element {
 
 /// What is selected, or why nothing was done with it, and what can be.
 #[component]
-fn Told(name: String, detail: String, problem: &'static str, children: Element) -> Element {
+fn Told(
+    name: String,
+    detail: String,
+    problem: &'static str,
+    choices: &'static [Choice],
+) -> Element {
     rsx! {
         div { class: "panel",
             div { class: "about",
@@ -276,14 +275,14 @@ fn Told(name: String, detail: String, problem: &'static str, children: Element) 
                     div { class: "problem", role: "alert", "{problem}" }
                 }
             }
-            div { class: "choices", {children} }
+            Choices { choices }
         }
     }
 }
 
 /// A question, what comes of saying yes, and the answers.
 #[component]
-fn Question(asks: (String, &'static str), children: Element) -> Element {
+fn Question(asks: (String, &'static str), choices: &'static [Choice]) -> Element {
     let (question, detail) = asks;
     rsx! {
         div { class: "panel", role: "alertdialog", "aria-label": "{question}",
@@ -291,7 +290,7 @@ fn Question(asks: (String, &'static str), children: Element) -> Element {
                 div { class: "title", "{question}" }
                 div { class: "detail", "{detail}" }
             }
-            div { class: "choices", {children} }
+            Choices { choices }
         }
     }
 }
@@ -359,7 +358,11 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             class: if chosen { "row chosen" } else { "row" },
             role: "button",
             tabindex: "0",
-            onclick: move |_| with_deleted(|d| d.press(&id)),
+            onclick: move |_| update(|s| {
+                if let Some(deleted) = &mut s.deleted {
+                    deleted.press(&id);
+                }
+            }),
             Icon { shape: Shape::File }
             div { class: "name", "{name}" }
             div { class: "cell place", div { "{place}" } }
@@ -386,52 +389,39 @@ fn DeletedChosen() -> Element {
     }
 }
 
-/// Do something with Recently deleted and paint what comes of it.
-fn with_deleted(f: impl FnOnce(&mut deleted::Deleted)) {
-    update(|s| {
-        if let Some(deleted) = &mut s.deleted {
-            f(deleted);
-        }
-    });
-}
-
 #[component]
 fn DeletedAbout(file: Rc<Kept>, panel: Panel) -> Element {
     let name = file.name().to_owned();
+    let choices = choices::deleted(panel);
     match panel {
-        // `Cancel` is where `Delete now` was.
         Panel::Asking => rsx! {
-            Question { asks: words::delete_now(&name),
-                Button {
-                    says: "Delete for good",
-                    class: "destructive",
-                    onclick: move |_| with_deleted(|d| d.delete_now(&Tree)),
-                }
-                Button { says: "Cancel", onclick: move |_| with_deleted(|d| d.cancel()) }
-            }
+            Question { asks: words::delete_now(&name), choices }
         },
         Panel::Taken => rsx! {
-            Question { asks: words::taken(&file.path),
-                Button {
-                    says: "Keep both",
-                    class: "primary",
-                    onclick: move |_| with_deleted(|d| d.keep_both(&Tree)),
-                }
-                Button { says: "Cancel", onclick: move |_| with_deleted(|d| d.cancel()) }
-            }
+            Question { asks: words::taken(&file), choices }
         },
         Panel::Gone => rsx! {
-            Told { name, detail: "", problem: words::GONE }
+            Told { name, detail: "", problem: words::GONE, choices }
         },
         Panel::About | Panel::Failed(_) => rsx! {
             Told {
                 name,
                 detail: words::about_deleted(&file, now()),
                 problem: if let Panel::Failed(why) = panel { why } else { "" },
-                Button { says: "Put back", onclick: move |_| with_deleted(|d| d.put_back(&Tree)) }
-                Button { says: "Delete now", onclick: move |_| with_deleted(|d| d.ask()) }
+                choices,
             }
         },
+    }
+}
+
+#[component]
+fn Choices(choices: &'static [Choice]) -> Element {
+    rsx! {
+        div { class: "choices",
+            for Choice { says , class , does } in choices.iter().copied() {
+                Button { key: "{says}", says, class, onclick: move |_| update(|s| s.act(&Tree, does)) }
+            }
+        }
     }
 }
 

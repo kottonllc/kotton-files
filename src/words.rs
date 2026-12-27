@@ -37,11 +37,16 @@ pub fn delete_now(name: &str) -> (String, &'static str) {
     )
 }
 
-/// What is asked where something else is where a deleted file was.
-pub fn taken(path: &str) -> (String, &'static str) {
+/// What is asked where a deleted file cannot go back. What is there now can be under its name, or
+/// where its folder was.
+pub fn taken(file: &Kept) -> (String, &'static str) {
     (
-        format!("Something else is now at “{path}”."),
-        "This one can go beside it, under a second name.",
+        format!(
+            "“{}” can’t go back to “{}”: something else is there now.",
+            file.name(),
+            file.place()
+        ),
+        "Keep both tries to put it back under a second name.",
     )
 }
 
@@ -64,9 +69,9 @@ pub fn deleted(at: u64, now: u64) -> String {
     }
 }
 
-/// How long until a deleted file goes for good: the whole days that are left.
+/// How long until a deleted file goes for good, a part of a day counted as one.
 pub fn left(expires: u64, now: u64) -> String {
-    match expires.saturating_sub(now) / DAY {
+    match expires.saturating_sub(now).div_ceil(DAY) {
         0 => "Gone today".to_owned(),
         1 => "1 day left".to_owned(),
         days => format!("{days} days left"),

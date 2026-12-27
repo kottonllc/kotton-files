@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The whole window: the sidebar, and beside it a folder or Recently deleted.
 
+use crate::choices::Does;
 use crate::deleted::Deleted;
 use crate::window::{Store, Window};
 use crate::words;
@@ -35,6 +36,22 @@ impl Screen {
         match to {
             Go::Folder(folder) => self.window.open(store, folder),
             Go::Deleted => self.deleted = Some(Deleted::open(store)),
+        }
+    }
+
+    /// Do what a button of the panel says, to what is selected in what the window shows.
+    pub fn act(&mut self, store: &impl Store, does: Does) {
+        match (&mut self.deleted, does) {
+            (Some(deleted), Does::Ask) => deleted.ask(),
+            (Some(deleted), Does::Delete) => deleted.delete_now(store),
+            (Some(deleted), Does::PutBack) => deleted.put_back(store),
+            (Some(deleted), Does::KeepBoth) => deleted.keep_both(store),
+            (Some(deleted), Does::Cancel) => deleted.cancel(),
+            (None, Does::Ask) => self.window.ask(),
+            (None, Does::Delete) => self.window.delete(store),
+            (None, Does::Cancel) => self.window.keep(),
+            // Only a deleted file has these.
+            (None, Does::PutBack | Does::KeepBoth) => {}
         }
     }
 

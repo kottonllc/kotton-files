@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use kotton_sdk::look;
 
+use crate::choices::{self, Choice, Does};
 use crate::deleted::{Deleted, Kept, Panel, TRIES};
 use crate::screen::{Go, Screen};
 use crate::window::{Body, End, Entry, Store, Strip, Window, PAGE, STEP};
@@ -21,6 +22,10 @@ struct Tree {
     kept: RefCell<Vec<(String, String)>>,
     /// Whether an ask about what was deleted is refused.
     partial: Cell<bool>,
+    /// Answered to an ask for the list of what was deleted, while it is set.
+    unlisted: Cell<Option<&'static str>>,
+    /// How many pages of that list were asked for.
+    pages: Cell<usize>,
 }
 
 impl Tree {
@@ -109,6 +114,10 @@ impl Store for Tree {
 
     fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
         self.may()?;
+        self.pages.set(self.pages.get() + 1);
+        if let Some(why) = self.unlisted.get() {
+            return Err(why.to_owned());
+        }
         let kept = self.kept.borrow();
         let from = match after {
             Some(after) => 1 + kept.iter().position(|k| k.0 == after).ok_or("not found")?,
@@ -862,6 +871,124 @@ fn a_file_that_is_no_longer_kept_is_not_said_to_be_in_the_way() {
 }
 
 #[test]
+fn only_a_file_found_in_the_list_again_is_said_to_have_its_place_taken() {
+    let all: Vec<String> = (0..3000).map(|i| format!("{i:05}.txt")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let (tree, mut deleted) = kept(&["00100.txt"], &all);
+    let mut put_back = |path: &str, unlisted| {
+        press(&mut deleted, path);
+        tree.unlisted.set(unlisted);
+        tree.pages.set(0);
+        deleted.put_back(&tree);
+        let drawn = places(&deleted).contains(&path);
+        (deleted.panel().unwrap().1, drawn, tree.pages.get())
+    };
+    assert_eq!(put_back("00100.txt", None), (Panel::Taken, true, 1));
+    let failed = Panel::Failed("This file could not be put back.");
+    let broken = Some("the host could not do this");
+    assert_eq!(put_back("00100.txt", broken), (failed, true, 1));
+
+    tree.kept.borrow_mut().retain(|k| k.1 != "00101.txt");
+    assert_eq!(put_back("00101.txt", broken), (failed, true, 1));
+    assert_eq!(put_back("00101.txt", None), (Panel::Gone, false, 3));
+}
+
+#[test]
+fn what_is_in_the_way_is_said_of_the_file_and_of_its_folder() {
+    let (tree, mut deleted) = kept(&["Notes"], &["Notes/b.txt", "a.txt"]);
+    let said = |file: &Kept| words::taken(file).0;
+    assert_eq!(
+        said(&deleted.rows()[0]),
+        "“b.txt” can’t go back to “Notes”: something else is there now."
+    );
+    assert_eq!(
+        said(&deleted.rows()[1]),
+        "“a.txt” can’t go back to “Your files”: something else is there now."
+    );
+    press(&mut deleted, "a.txt");
+    tree.paths.borrow_mut().push("a.txt".to_owned());
+    deleted.put_back(&tree);
+    assert_eq!(deleted.panel().unwrap().1, Panel::Taken);
+}
+
+#[test]
+fn a_second_click_in_one_place_never_says_yes() {
+    // From the right edge, how far a button reaches when its words fit the least width.
+    fn reach(choices: &[Choice], at: usize) -> u32 {
+        let least = choices[at..].iter().map(|c| match c.class {
+            "wide" => 2,
+            _ => 1,
+        });
+        least.sum()
+    }
+    let listed = choices::listed;
+    let deleted = choices::deleted;
+    for (panel, opens, question) in [
+        (listed(Strip::About), "Delete", listed(Strip::Asking)),
+        (listed(Strip::Kept("")), "Delete", listed(Strip::Asking)),
+        (deleted(Panel::About), "Delete now", deleted(Panel::Asking)),
+        (
+            deleted(Panel::Failed("")),
+            "Put back",
+            deleted(Panel::Taken),
+        ),
+        (deleted(Panel::About), "Put back", deleted(Panel::Taken)),
+    ] {
+        let opener = panel.iter().position(|c| c.says == opens).unwrap();
+        let last = question.len() - 1;
+        assert_eq!((question.len(), question[last].says), (2, "Cancel"));
+        assert_eq!(question[last].does, Does::Cancel);
+        assert_ne!(question[0].does, Does::Cancel);
+        assert!(
+            reach(question, last) >= reach(panel, opener),
+            "{opens}: a second click could land on {}",
+            question[0].says
+        );
+    }
+
+    let css = style::css();
+    assert!(css.contains("\n.bar .button,.choices .button{min-width:var(--choice-width)}"));
+    let wide = "\n.choices .wide{min-width:calc(2 * var(--choice-width) + var(--gap))}";
+    assert!(css.contains(wide));
+    let width = css.split("--choice-width:").nth(1).unwrap();
+    let width: u32 = width.split("px").next().unwrap().parse().unwrap();
+    assert!(width >= 116, "`Delete now` takes 115");
+}
+
+#[test]
+fn a_button_acts_on_what_the_window_shows() {
+    let tree = tree(&["a.txt"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    screen.window.press(&tree, "a.txt");
+    for does in [Does::Ask, Does::Cancel, Does::Delete] {
+        screen.act(&tree, does);
+    }
+    assert_eq!(names(&screen.window), ["a.txt"], "nobody said yes");
+    screen.act(&tree, Does::Ask);
+    screen.act(&tree, Does::Delete);
+    assert_eq!(screen.window.body(), Body::Empty);
+
+    screen.go(&tree, &Go::Deleted);
+    tree.paths.borrow_mut().push("a.txt".to_owned());
+    let mut act = |all: &[Does]| {
+        press(screen.deleted.as_mut().unwrap(), "a.txt");
+        all.iter().for_each(|does| screen.act(&tree, *does));
+        let paths = tree.paths.borrow().len();
+        (paths, tree.kept.borrow().len())
+    };
+    assert_eq!(act(&[Does::PutBack, Does::Cancel, Does::KeepBoth]), (1, 1));
+    assert_eq!(act(&[Does::Ask, Does::Cancel, Does::Delete]), (1, 1));
+    assert_eq!(act(&[Does::PutBack, Does::KeepBoth]), (2, 0));
+    tree.keep("a.txt");
+    screen.go(&tree, &Go::Deleted);
+    press(screen.deleted.as_mut().unwrap(), "a.txt");
+    screen.act(&tree, Does::Ask);
+    screen.act(&tree, Does::Delete);
+    assert!(tree.kept.borrow().is_empty());
+}
+
+#[test]
 fn delete_now_asks_first() {
     let (tree, mut deleted) = kept(&[], &["a.txt", "b.txt"]);
     press(&mut deleted, "a.txt");
@@ -942,9 +1069,11 @@ fn days_since_and_days_left_are_whole() {
     }
     for (expires, said) in [
         (now - 5, "Gone today"),
-        (now + DAY - 1, "Gone today"),
+        (now, "Gone today"),
+        (now + 1, "1 day left"),
         (now + DAY, "1 day left"),
-        (now + 30 * DAY - 1, "29 days left"),
+        (now + DAY + 1, "2 days left"),
+        (now + 30 * DAY - 9, "30 days left"),
         (now + 30 * DAY, "30 days left"),
     ] {
         assert_eq!(words::left(expires, now), said);

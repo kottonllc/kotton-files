@@ -20,11 +20,12 @@ store: its tests run against a stand-in for one.
   says that what is deleted moves to Recently deleted and is kept for 30 days. What cannot be
   deleted says why, and a file that is no longer there loses its row.
 - Recently deleted lists the files that are kept, newest first: name, where it was, size, when it
-  was deleted and how many whole days are left. A folder is there as the files that were in it. A
-  narrow window leaves out the size and then the day, and the panel about the selected file says
-  them all. Put back returns a file to where it was. Where something else is now there, Files says
-  so and offers to keep both, the returned one under a second name such as `letter (2).pdf`, of
-  which it tries twenty. Delete now asks first, and there is no way back from it.
+  was deleted and how many days are left, a part of a day counted as one. A folder is there as the
+  files that were in it. A narrow window leaves out the size and then the day, and the panel about
+  the selected file says them all. Put back returns a file to where it was. Where something else is
+  now there, Files says so and offers to keep both, the returned one under a second name such as
+  `letter (2).pdf`, of which it tries twenty. Delete now asks first, and there is no way back from
+  it.
 - Recently deleted is there only where the person's whole tree is Files' to see. Kotton answers
   for no less, and then the sidebar has no such row.
 - A name is shown with every space it has. A long one is cut off in its row, and the panel shows
@@ -70,6 +71,7 @@ what deleting a file takes.
 | `src/style.rs` | the layout beyond the kit's |
 | `src/screen.rs` | the sidebar, and which of the next two the window shows |
 | `src/window.rs`, `src/deleted.rs` | a folder and Recently deleted: what each shows, and what each click does |
+| `src/choices.rs` | the buttons for what is selected, and their order |
 | `src/words.rs` | sizes, dates and sentences |
 | `src/view.rs`, `src/store.rs`, `src/app.rs` | the window, the files and the exports, through the kit |
 

@@ -42,7 +42,10 @@ border-radius:var(--radius);color:var(--quiet);cursor:pointer;\
 overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .crumb:hover{background:var(--hover)}
 .here{color:var(--ink);font-weight:var(--weight-strong)}
-.bin{display:none;min-width:0;padding:0 var(--gap)}
+.bin{display:none;padding:0 var(--gap)}
+.bar .button,.choices .button{min-width:var(--choice-width)}
+.bar .bin{min-width:0}
+.choices .wide{min-width:calc(2 * var(--choice-width) + var(--gap))}
 .arrow{flex-shrink:0;width:var(--arrow);height:var(--arrow)}
 .list{flex:1;min-height:0;overflow-y:auto;box-sizing:border-box;padding:var(--gap)}
 .size{width:var(--size-width)}
