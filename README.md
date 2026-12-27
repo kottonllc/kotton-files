@@ -19,6 +19,14 @@ store: its tests run against a stand-in for one.
   Delete folder beside its path, which takes everything in it in one step. Each asks once, and
   says that what is deleted moves to Trash and is kept for 30 days. What cannot be
   deleted says why, and a file that is no longer there loses its row.
+- Import, beside the path of any folder, opens the computer's own dialog, and the files the person
+  picks there are copied into the open folder. Export, in the panel about a selected file, saves a
+  copy of it into a folder the person picks the same way. A name that is taken is kept, and the
+  file that comes is `name (2)`. Files is never told where on the computer that was.
+- A panel above the one about the selected file says how many files are being copied, and then how
+  it ended, until the next click on anything else: how many came, each that was left out and why,
+  or that it was cut short, which is said when Files next starts. While files are being copied it
+  offers no other Import or Export.
 - Trash lists the files that are kept, newest first: name, where it was, size, when it
   was deleted and how many days are left, a part of a day counted as one. A folder is there as the
   files that were in it. A narrow window leaves out the size and then the day, and the panel about
@@ -55,7 +63,9 @@ tells an app where the person is.
 - Make or rename a folder, or rename or move a file. The contract has no rename, and an app's
   window has no text field.
 - Put back or delete for good more than one file at a time.
-- Open a file, bring files in from the computer, or take them out.
+- Open a file.
+- Bring in a folder, or export one, or export more than one file at a time.
+- Show how far a copy is, or stop it. Closing the window stops it after the file in flight.
 - Share or search.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
@@ -72,7 +82,7 @@ what deleting a file takes.
 | `manifest.toml` | what the app is and what it asks for |
 | `src/tokens.rs` | the lengths that are only Files'; the colours, the text sizes and the rest are the kit's `look` |
 | `src/style.rs` | the layout beyond the kit's |
-| `src/screen.rs` | the sidebar, and which of the next two the window shows |
+| `src/screen.rs` | the sidebar, which of the next two the window shows, and how a transfer stands |
 | `src/window.rs`, `src/deleted.rs` | a folder and Trash: what each shows, and what each click does |
 | `src/choices.rs` | the buttons for what is selected, their order, and how long a question waits for a yes |
 | `src/words.rs` | sizes, dates and sentences |

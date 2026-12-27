@@ -18,6 +18,8 @@ pub const WAIT: Duration = Duration::from_millis(500);
 pub enum Does {
     Ask,
     AskFolder,
+    Import,
+    Export,
     Delete,
     PutBack,
     KeepBoth,
@@ -50,9 +52,18 @@ const fn choice(says: &'static str, class: &'static str, does: Does) -> Choice {
 
 const CANCEL: Choice = choice("Cancel", "", Does::Cancel);
 
-/// What can be done with the selected file, or the open folder.
-pub fn listed(strip: Strip) -> &'static [Choice] {
+/// What can be done with the selected file, or the open folder. Whether it `exports` is
+/// [`Screen::exports`](crate::screen::Screen::exports).
+pub fn listed(strip: Strip, exports: bool) -> &'static [Choice] {
     match strip {
+        Strip::About | Strip::Kept(_) if exports => {
+            const {
+                &[
+                    choice("Export", "", Does::Export),
+                    choice("Delete", "", Does::Ask),
+                ]
+            }
+        }
         Strip::About | Strip::Kept(_) => const { &[choice("Delete", "", Does::Ask)] },
         Strip::Asking => const { &[choice("Delete", "primary", Does::Delete), CANCEL] },
         Strip::Gone => &[],

@@ -28,8 +28,9 @@ pub fn css() -> String {
 
 const SHEET: &str = "\
 .bar{flex-shrink:0;box-sizing:border-box;min-height:var(--bar-height);padding-right:var(--pad);\
-display:flex;align-items:center;gap:var(--gap);border-bottom:var(--hair) solid var(--rule)}
-.path{flex:1;min-width:0;box-sizing:border-box;max-height:var(--path-max);overflow-y:auto;\
+display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--gap);\
+border-bottom:var(--hair) solid var(--rule)}
+.path{flex:1 1 var(--about-width);min-width:0;box-sizing:border-box;max-height:var(--path-max);overflow-y:auto;\
 padding:var(--gap) var(--pad);display:flex;flex-wrap:wrap;align-items:center;\
 gap:var(--gap-small)}
 .step{display:flex;align-items:center;gap:var(--gap-small)}
@@ -39,9 +40,12 @@ overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .crumb:hover{background:var(--hover)}
 .here{color:var(--ink);font-weight:var(--weight-strong)}
 .bin{display:none;padding:0 var(--gap)}
-.bar .button,.choices .button{min-width:var(--choice-width)}
-.bar .bin{min-width:0}
+.choices .button{min-width:var(--choice-width)}
+.choices .bin{min-width:0}
 .choices{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.bar .choices{padding:var(--gap-small) 0}
+.transfer .problem{white-space:pre-wrap;overflow-wrap:anywhere;max-height:var(--title-max);\
+overflow-y:auto}
 .arrow{flex-shrink:0;width:var(--arrow);height:var(--arrow)}
 .list{flex:1;min-height:0;overflow-y:auto;box-sizing:border-box;padding:var(--gap)}
 .size{width:var(--size-width)}

@@ -2,9 +2,9 @@
 //! Files as the contract sees it.
 
 use kotton_sdk::_generated::kotton::app::surface::{InputEvent, PointerKind};
-use kotton_sdk::look;
 use kotton_sdk::prelude::*;
 use kotton_sdk::surface::Surface;
+use kotton_sdk::{fs, look};
 
 use crate::screen::Go;
 use crate::store::Tree;
@@ -55,7 +55,16 @@ impl Guest for App {
         }
     }
 
-    fn on_message(_msg: String) -> Result<(), String> {
+    // The frame says only that a transfer changed, and may come from anyone. What is shown is
+    // what Kotton answers when it is asked.
+    fn on_message(msg: String) -> Result<(), String> {
+        if fs::transfer_changed(&msg) {
+            let mut changed = false;
+            mutate(|screen| changed = screen.told(&Tree));
+            if changed {
+                rerender();
+            }
+        }
         Ok(())
     }
 

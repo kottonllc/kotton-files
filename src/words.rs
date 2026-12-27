@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
+use kotton_sdk::fs::{LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
+
 use crate::deleted::Kept;
 
 /// What the top of the person's tree is called.
@@ -214,6 +216,201 @@ pub fn not_put_back(answer: &str) -> &'static str {
     } else {
         NOT_PUT_BACK
     }
+}
+
+/// What the panel says of a transfer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub says: String,
+    /// What follows that, or none.
+    pub more: String,
+    /// Whether `more` is drawn as why something was not done.
+    pub problem: bool,
+}
+
+/// The most files a transfer names as left out.
+pub const LEFT_OUT_NAMED: usize = 64;
+
+/// `1 file`, or `n files`.
+fn files(n: u32) -> String {
+    if n == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{n} files")
+    }
+}
+
+pub fn copying(way: TransferDirection, n: u32) -> Line {
+    let doing = match way {
+        TransferDirection::BringingIn => "Importing",
+        TransferDirection::SavingOut => "Exporting",
+    };
+    Line {
+        says: format!("{doing} {}…", files(n)),
+        more: String::new(),
+        problem: false,
+    }
+}
+
+/// How a transfer ended. Of one where the person picked nothing there is nothing to say.
+pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
+    let imports = way == TransferDirection::BringingIn;
+    if let Some(why) = &end.refused {
+        return Some(problem("", why.clone()));
+    }
+    if end.cut_short {
+        return Some(if imports {
+            problem(
+                "The last import was cut short when Kotton stopped.",
+                "Some files may not have come in; the ones that did are in the list.".to_owned(),
+            )
+        } else {
+            problem(
+                "The last export was cut short.",
+                "Some copies may not have been saved.".to_owned(),
+            )
+        });
+    }
+    if !end.picked {
+        return None;
+    }
+
+    let done = if imports { "Imported" } else { "Exported" };
+    let mut more = Vec::new();
+    let says = if end.left_out_count == 0 {
+        more.push(
+            match (imports, end.copied) {
+                (true, 1) => "The original is still on your computer.",
+                (true, _) => "The originals are still on your computer.",
+                (false, 1) => {
+                    "The copy is an ordinary file on this computer, outside Kotton: not sealed, \
+                     and it won’t follow changes you make here."
+                }
+                (false, _) => {
+                    "The copies are ordinary files on this computer, outside Kotton: not sealed, \
+                     and they won’t follow changes you make here."
+                }
+            }
+            .to_owned(),
+        );
+        format!("{done} {}.", files(end.copied))
+    } else {
+        let of = end.copied.saturating_add(end.left_out_count);
+        let (stopped, left) = left_out(imports, end);
+        let after = if stopped { ", then stopped:" } else { "." };
+        more = left;
+        format!("{done} {} of {of}{after}", end.copied)
+    };
+    more.extend(match (end.kept_both, imports) {
+        (0, _) => None,
+        (1, true) => Some("1 had a name already here and was kept as “name (2)”.".to_owned()),
+        (1, false) => Some("1 had a name already there and was saved as “name (2)”.".to_owned()),
+        (n, true) => Some(format!(
+            "{n} had names already here and were kept as “name (2)”."
+        )),
+        (n, false) => Some(format!(
+            "{n} had names already there and were saved as “name (2)”."
+        )),
+    });
+    Some(Line {
+        says,
+        more: more.join(" "),
+        problem: end.left_out_count > 0,
+    })
+}
+
+fn problem(says: &str, more: String) -> Line {
+    Line {
+        says: says.to_owned(),
+        more,
+        problem: true,
+    }
+}
+
+/// Whether the transfer stopped where it was going, and a sentence for each way that files were
+/// left out. The name of an export is where the file is in the tree, and its last part is said.
+fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
+    let name = |file: &LeftOut| {
+        let name = file.name.rsplit('/').next().unwrap_or_default();
+        format!("“{name}”")
+    };
+    let unnamed = end.left_out_count.saturating_sub(end.left_out.len() as u32);
+    let mut said = Vec::new();
+    let stopped = end
+        .left_out
+        .iter()
+        .find(|file| file.why == LeftOutReason::NotWritten);
+    if let Some(at) = stopped {
+        said.push(if imports {
+            format!(
+                "Kotton could not keep {}. This device may be out of space.",
+                name(at)
+            )
+        } else {
+            format!(
+                "{} could not be written. The place you picked may be full.",
+                name(at)
+            )
+        });
+    }
+
+    let mut not_reached = 0;
+    let mut each = Vec::new();
+    for file in &end.left_out {
+        let why = match file.why {
+            LeftOutReason::NotWritten => continue,
+            LeftOutReason::NotReached => {
+                not_reached += 1;
+                continue;
+            }
+            LeftOutReason::TooLarge => "is over 8 GB",
+            LeftOutReason::NotAFile => "is not a file",
+            LeftOutReason::NotReadable => "could not be read",
+            LeftOutReason::NameNotUsable if imports => "has a name Kotton can’t use",
+            LeftOutReason::NameNotUsable => "has a name this computer can’t use",
+        };
+        each.push(format!("{} {why}", name(file)));
+    }
+    // Where a transfer stopped and no more could be named, the rest are the ones after it.
+    // Otherwise a file with no name here is one whose name could not be written.
+    let mut others = each.len() as u32;
+    if stopped.is_some() && end.left_out.len() >= LEFT_OUT_NAMED {
+        not_reached += unnamed;
+    } else if unnamed > 0 {
+        others += unnamed;
+        if !each.is_empty() {
+            each.push(format!("and {unnamed} more"));
+        }
+    }
+    match not_reached {
+        0 => {}
+        1 => said.push("1 was not reached.".to_owned()),
+        n => said.push(format!("{n} were not reached.")),
+    }
+    if others > 0 {
+        let not_done = if imports { "brought in" } else { "exported" };
+        let named = if each.is_empty() { "" } else { ": " };
+        said.push(format!(
+            "{others} could not be {not_done}{named}{}.",
+            each.join("; ")
+        ));
+    }
+    (stopped.is_some(), said)
+}
+
+/// Why no transfer was asked for, from what was answered to the ask.
+pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
+    match (way, refused(answer)) {
+        (TransferDirection::BringingIn, true) => "Files is not allowed to import files here.",
+        (TransferDirection::BringingIn, false) => "Nothing could be imported.",
+        (TransferDirection::SavingOut, true) => "Files is not allowed to export this.",
+        (TransferDirection::SavingOut, false) => "This file could not be exported.",
+    }
+}
+
+/// What the panel says where none was.
+pub fn unasked(answer: &str, way: TransferDirection) -> Line {
+    problem("", not_asked(answer, way).to_owned())
 }
 
 /// Why a file or a folder is still there, from what the store answered.

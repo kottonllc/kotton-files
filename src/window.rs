@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+use kotton_sdk::fs::Transfer;
+
 use crate::deleted::Kept;
 use crate::words;
 
@@ -30,6 +32,15 @@ pub trait Store {
     fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String>;
     /// Delete a deleted file for good.
     fn delete_now(&self, id: &str) -> Result<(), String>;
+    /// Ask that files the person picks on their computer be copied into a folder. An answer of
+    /// `Ok` says that it was asked and no more.
+    fn import_into(&self, folder: &str) -> Result<(), String>;
+    /// Ask that copies of files be saved into a folder the person picks on their computer. An
+    /// answer of `Ok` says the same.
+    fn export_copy(&self, files: &[String]) -> Result<(), String>;
+    /// How the one transfer stands, or `None` where none was asked for. One that is over is
+    /// answered until the next is asked for.
+    fn transfer(&self) -> Option<Transfer>;
 }
 
 /// One file or folder.
