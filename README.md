@@ -12,7 +12,7 @@ store: its tests run against a stand-in for one.
   where there is no room for it beside a name.
 - A sidebar leads to the person's files, to Documents and Photos while there is a folder of that
   name at the top, and to Recently deleted, and marks where the person is. A window at most 560
-  pixels wide hides it.
+  pixels wide hides it, and has a button beside the path that opens Recently deleted.
 - A click on a folder opens it. The row above the list shows where the person is, and a click
   on any part of it goes there, or lists the open folder again.
 - A click on a file selects it, and a panel names it and offers Delete. An open folder has
@@ -50,7 +50,6 @@ tells an app where the person is.
 
 - Make or rename a folder, or rename or move a file. The contract has no rename, and an app's
   window has no text field.
-- Reach Recently deleted in a window too narrow for the sidebar.
 - Put back or delete for good more than one file at a time.
 - Open a file, bring files in from the computer, or take them out.
 - Share or search.

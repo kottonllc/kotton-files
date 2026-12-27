@@ -89,6 +89,12 @@ impl Screen {
         rows
     }
 
+    /// Whether a way to Recently deleted is offered beside the path, for a window with no room for
+    /// the sidebar: where this app may see it, and is not there already.
+    pub fn offers_deleted(&self) -> bool {
+        self.sees_deleted && self.deleted.is_none()
+    }
+
     /// Each step on the way to what the window shows, the top first.
     pub fn path(&self) -> Vec<(String, Go)> {
         if self.deleted.is_some() {

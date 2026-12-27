@@ -121,6 +121,16 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
             if deletes {
                 Button { says: "Delete folder", onclick: move |_| update(|s| s.window.ask_folder()) }
             }
+            if state(|s| s.offers_deleted()) {
+                div {
+                    class: "button bin",
+                    role: "button",
+                    tabindex: "0",
+                    "aria-label": words::DELETED,
+                    onclick: move |_| update(|s| s.go(&Tree, &Go::Deleted)),
+                    Icon { shape: Shape::Bin }
+                }
+            }
         }
     }
 }
@@ -352,7 +362,7 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             onclick: move |_| with_deleted(|d| d.press(&id)),
             Icon { shape: Shape::File }
             div { class: "name", "{name}" }
-            div { class: "cell place", "{place}" }
+            div { class: "cell place", div { "{place}" } }
             div { class: "cell size", "{size}" }
             div { class: "cell ago", "{ago}" }
             div { class: "cell left", "{left}" }

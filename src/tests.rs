@@ -734,13 +734,16 @@ fn recently_deleted_is_there_only_for_who_may_see_it() {
     screen.go(&tree, &Go::Folder(String::new()));
     screen.look(&tree, true);
     assert_eq!(sidebar(&screen), [(words::TOP, true)]);
+    assert!(!screen.offers_deleted());
 
     tree.partial.set(false);
     assert!(screen.look(&tree, false));
     assert_eq!(sidebar(&screen).len(), 2);
+    assert!(screen.offers_deleted());
 
     // An ask that fails says nothing of what may be asked.
     screen.go(&tree, &Go::Deleted);
+    assert!(!screen.offers_deleted(), "the person is there");
     tree.broken.set(Some("the host could not do this"));
     screen.look(&tree, false);
     assert_eq!(sidebar(&screen).len(), 2);
