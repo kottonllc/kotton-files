@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kotton_sdk::fs::{self, PutBackAsk};
+use kotton_sdk::fs::{self, PutBackAsk, Transfer, TransferDirection};
 
 use crate::deleted::Kept;
 use crate::window::{Entry, Store, PAGE};
@@ -80,6 +80,22 @@ impl Store for Tree {
     fn delete_now(&self, id: &str) -> Result<(), String> {
         fs::on_root(|root| root.delete_now(&[id.to_owned()]))
             .inspect_err(|e| eprintln!("files: delete-now: {}", words::not_deleted(e, false)))
+    }
+
+    fn import_into(&self, folder: &str) -> Result<(), String> {
+        let way = TransferDirection::BringingIn;
+        fs::on_root(|root| fs::import_into(root, folder))
+            .inspect_err(|e| eprintln!("files: import-into: {}", words::not_asked(e, way)))
+    }
+
+    fn export_copy(&self, files: &[String]) -> Result<(), String> {
+        let way = TransferDirection::SavingOut;
+        fs::on_root(|root| fs::export_copy(root, files))
+            .inspect_err(|e| eprintln!("files: export-copy: {}", words::not_asked(e, way)))
+    }
+
+    fn transfer(&self) -> Option<Transfer> {
+        fs::transfer()
     }
 }
 

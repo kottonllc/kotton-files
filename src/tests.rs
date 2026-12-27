@@ -3,6 +3,9 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
+use kotton_sdk::fs::{
+    LeftOut, LeftOutReason, Transfer, TransferDirection, TransferOutcome, TransferState,
+};
 use kotton_sdk::look;
 
 use crate::choices::{self, Does};
@@ -27,6 +30,13 @@ struct Tree {
     unlisted: Cell<Option<&'static str>>,
     /// How many pages of that list were asked for.
     pages: Cell<usize>,
+    /// What each ask for a transfer named, in order.
+    transfers: RefCell<Vec<String>>,
+    /// Answered to such an ask, while it is set.
+    unasked: Cell<Option<&'static str>>,
+    /// How the transfer stands. An ask changes nothing of it, as with Kotton, which takes the ask
+    /// once the click is answered.
+    transfer: RefCell<Option<Transfer>>,
 }
 
 impl Tree {
@@ -36,6 +46,11 @@ impl Tree {
         let mut kept = self.kept.borrow_mut();
         let id = format!("id{}", kept.len());
         kept.insert(0, (id, path.to_owned()));
+    }
+
+    fn ask_transfer(&self, of: String) -> Result<(), String> {
+        self.transfers.borrow_mut().push(of);
+        self.unasked.get().map_or(Ok(()), |why| Err(why.to_owned()))
     }
 
     fn may(&self) -> Result<(), String> {
@@ -161,6 +176,18 @@ impl Store for Tree {
         self.may()?;
         self.kept.borrow_mut().retain(|k| k.0 != id);
         Ok(())
+    }
+
+    fn import_into(&self, folder: &str) -> Result<(), String> {
+        self.ask_transfer(format!("into {folder:?}"))
+    }
+
+    fn export_copy(&self, files: &[String]) -> Result<(), String> {
+        self.ask_transfer(format!("out {files:?}"))
+    }
+
+    fn transfer(&self) -> Option<Transfer> {
+        self.transfer.borrow().clone()
     }
 }
 
@@ -981,7 +1008,10 @@ fn questions() -> Vec<(Tree, Screen, Does, Does)> {
 fn asked(screen: &Screen) -> bool {
     let choices = match &screen.deleted {
         Some(deleted) => deleted.panel().map(|(_, p)| choices::deleted(p)),
-        None => screen.window.strip().map(|(_, s)| choices::listed(s)),
+        None => screen
+            .window
+            .strip()
+            .map(|(_, s)| choices::listed(s, screen.exports())),
     };
     choices.is_some_and(|c| c.last().is_some_and(|c| c.does == Does::Cancel))
 }
@@ -1040,7 +1070,7 @@ fn a_slow_store_takes_none_of_the_wait() {
 #[test]
 fn every_question_ends_in_cancel() {
     for question in [
-        choices::listed(Strip::Asking),
+        choices::listed(Strip::Asking, true),
         choices::deleted(Panel::Asking),
         choices::deleted(Panel::Taken),
     ] {
@@ -1179,4 +1209,473 @@ fn days_since_and_days_left_are_whole() {
     ] {
         assert_eq!(words::left(expires, now), said);
     }
+}
+
+use TransferDirection::{BringingIn, SavingOut};
+
+/// How a transfer ended with `copied` files copied and `left` left out, each named.
+fn ended(copied: u32, left: &[(&str, LeftOutReason)]) -> TransferOutcome {
+    TransferOutcome {
+        picked: true,
+        copied,
+        kept_both: 0,
+        left_out: left
+            .iter()
+            .map(|(name, why)| LeftOut {
+                name: name.to_string(),
+                why: *why,
+            })
+            .collect(),
+        left_out_count: left.len() as u32,
+        cut_short: false,
+        refused: None,
+    }
+}
+
+/// A folder of the person's with one file in it, on show with that file selected.
+fn notes() -> (Tree, Screen) {
+    let tree = tree(&["Notes/", "Notes/a.txt"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder("Notes".to_owned()));
+    screen.press(&tree, "Notes/a.txt");
+    screen.look(&tree, true);
+    (tree, screen)
+}
+
+/// Click a button, and look again as the window does after a click.
+fn click(tree: &Tree, screen: &mut Screen, does: Does) {
+    screen.act(tree, does, Instant::now);
+    screen.look(tree, false);
+}
+
+/// The transfer comes to stand so, and Kotton says that it changed.
+fn stands(tree: &Tree, screen: &mut Screen, direction: TransferDirection, state: TransferState) {
+    *tree.transfer.borrow_mut() = Some(Transfer { direction, state });
+    screen.told(tree);
+}
+
+/// The panel's words of a transfer, and whether they are drawn as a problem.
+fn said(screen: &Screen) -> Option<(String, bool)> {
+    let line = screen.line()?;
+    let words = format!("{} {}", line.says, line.more);
+    Some((words.trim().to_owned(), line.problem))
+}
+
+/// What is said, on a screen that has seen nothing yet, of a transfer that ended so.
+fn said_of(direction: TransferDirection, end: TransferOutcome) -> Option<(String, bool)> {
+    let (tree, mut screen) = notes();
+    let state = TransferState::Over(end);
+    stands(&tree, &mut screen, direction, state);
+    said(&screen)
+}
+
+fn fine(words: &str) -> Option<(String, bool)> {
+    Some((words.to_owned(), false))
+}
+
+fn trouble(words: &str) -> Option<(String, bool)> {
+    Some((words.to_owned(), true))
+}
+
+fn says(choices: &[choices::Choice]) -> Vec<&'static str> {
+    choices.iter().map(|c| c.says).collect()
+}
+
+/// The buttons about what is selected.
+fn offered(screen: &Screen) -> Vec<&'static str> {
+    let (_, strip) = screen.window.strip().unwrap();
+    says(choices::listed(strip, screen.exports()))
+}
+
+#[test]
+fn with_no_transfer_nothing_is_said_and_both_are_offered() {
+    let (tree, mut screen) = notes();
+    assert_eq!(said(&screen), None);
+    assert!(screen.imports());
+    assert_eq!(offered(&screen), ["Export", "Delete"]);
+
+    screen.go(&tree, &Go::Folder(String::new()));
+    assert!(screen.imports(), "at the top too");
+    screen.go(&tree, &Go::Deleted);
+    assert!(!screen.imports() && !screen.exports(), "not in Trash");
+    for does in [Does::Import, Does::Export] {
+        click(&tree, &mut screen, does);
+    }
+    assert!(tree.transfers.borrow().is_empty());
+}
+
+#[test]
+fn a_click_asks_at_once_for_the_open_folder_or_the_selected_file() {
+    let (tree, mut screen) = notes();
+    click(&tree, &mut screen, Does::Import);
+    click(&tree, &mut screen, Does::Export);
+    screen.go(&tree, &Go::Folder(String::new()));
+    click(&tree, &mut screen, Does::Import);
+    assert_eq!(
+        *tree.transfers.borrow(),
+        ["into \"Notes\"", "out [\"Notes/a.txt\"]", "into \"\""]
+    );
+    // An ask that was taken is not a transfer that is done.
+    assert_eq!(said(&screen), None);
+}
+
+#[test]
+fn a_folder_is_not_exported() {
+    let (tree, mut screen) = notes();
+    click(&tree, &mut screen, Does::AskFolder);
+    assert_eq!(offered(&screen), ["Delete", "Cancel"]);
+    tree.broken.set(Some("the host could not do this"));
+    screen.window.delete(&tree);
+    assert_eq!(offered(&screen), ["Delete"], "of a folder that stayed");
+    click(&tree, &mut screen, Does::Export);
+    assert!(tree.transfers.borrow().is_empty());
+}
+
+#[test]
+fn while_the_dialog_is_open_the_panel_is_as_it_was() {
+    let (tree, mut screen) = notes();
+    click(&tree, &mut screen, Does::Import);
+    stands(&tree, &mut screen, BringingIn, TransferState::Choosing);
+    assert_eq!(said(&screen), None);
+    assert_eq!(offered(&screen), ["Export", "Delete"]);
+    // One dialog is open already.
+    click(&tree, &mut screen, Does::Import);
+    click(&tree, &mut screen, Does::Export);
+    assert_eq!(tree.transfers.borrow().len(), 1);
+    assert_eq!(said(&screen), None);
+}
+
+#[test]
+fn a_dialog_closed_with_no_pick_leaves_no_line() {
+    for way in [BringingIn, SavingOut] {
+        let end = TransferOutcome {
+            picked: false,
+            ..ended(0, &[])
+        };
+        assert_eq!(said_of(way, end), None);
+    }
+}
+
+#[test]
+fn a_refusal_is_said_in_the_words_it_came_with() {
+    let why = "This computer has no file picker Kotton can open.";
+    for way in [BringingIn, SavingOut] {
+        let end = TransferOutcome {
+            picked: false,
+            refused: Some(why.to_owned()),
+            ..ended(0, &[])
+        };
+        assert_eq!(said_of(way, end), trouble(why));
+    }
+}
+
+#[test]
+fn an_ask_that_is_not_taken_says_so_in_files_words() {
+    let (tree, mut screen) = notes();
+    for (does, answer, why) in [
+        (
+            Does::Import,
+            "permission denied: 'Your files' is read-only",
+            "Files is not allowed to import files here.",
+        ),
+        (
+            Does::Import,
+            "this call has asked for a transfer already",
+            "Nothing could be imported.",
+        ),
+        (
+            Does::Export,
+            "no file capability",
+            "Files is not allowed to export this.",
+        ),
+        (
+            Does::Export,
+            "files.export-copy: the host could not do this",
+            "This file could not be exported.",
+        ),
+    ] {
+        tree.unasked.set(Some(answer));
+        click(&tree, &mut screen, does);
+        assert_eq!(said(&screen), trouble(why));
+    }
+}
+
+#[test]
+fn while_files_are_copied_the_panel_says_how_many_and_offers_no_other() {
+    for (way, files, words) in [
+        (BringingIn, 12, "Importing 12 files…"),
+        (BringingIn, 1, "Importing 1 file…"),
+        (SavingOut, 3, "Exporting 3 files…"),
+    ] {
+        let (tree, mut screen) = notes();
+        stands(&tree, &mut screen, way, TransferState::Running(files));
+        assert_eq!(said(&screen), fine(words));
+        assert!(!screen.imports());
+        assert_eq!(offered(&screen), ["Delete"]);
+
+        // It stays said, whatever is clicked.
+        click(&tree, &mut screen, Does::Import);
+        screen.press(&tree, "Notes/a.txt");
+        screen.go(&tree, &Go::Deleted);
+        screen.look(&tree, true);
+        assert_eq!(said(&screen), fine(words));
+        assert!(tree.transfers.borrow().is_empty());
+    }
+}
+
+#[test]
+fn the_list_is_read_again_when_the_transfer_changes() {
+    let (tree, mut screen) = notes();
+    let comes = |name: &str| tree.paths.borrow_mut().push(format!("Notes/{name}"));
+    comes("b.txt");
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(2));
+    assert_eq!(names(&screen.window), ["a.txt", "b.txt"]);
+    comes("c.txt");
+    let over = TransferState::Over(ended(2, &[]));
+    stands(&tree, &mut screen, BringingIn, over.clone());
+    assert_eq!(names(&screen.window), ["a.txt", "b.txt", "c.txt"]);
+
+    // The same when a click that has just listed the folder is what finds it changed.
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    comes("d.txt");
+    *tree.transfer.borrow_mut() = Some(Transfer {
+        direction: BringingIn,
+        state: over,
+    });
+    assert!(screen.look(&tree, true));
+    assert_eq!(names(&screen.window).last(), Some(&"d.txt"));
+}
+
+#[test]
+fn every_file_copied_says_what_became_of_them() {
+    let kept_both = |copied, kept_both| TransferOutcome {
+        kept_both,
+        ..ended(copied, &[])
+    };
+    for (way, end, words) in [
+        (
+            BringingIn,
+            ended(12, &[]),
+            "Imported 12 files. The originals are still on your computer.",
+        ),
+        (
+            BringingIn,
+            kept_both(12, 2),
+            "Imported 12 files. The originals are still on your computer. \
+             2 had names already here and were kept as “name (2)”.",
+        ),
+        (
+            BringingIn,
+            kept_both(1, 1),
+            "Imported 1 file. The original is still on your computer. \
+             1 had a name already here and was kept as “name (2)”.",
+        ),
+        (
+            SavingOut,
+            ended(3, &[]),
+            "Exported 3 files. The copies are ordinary files on this computer, outside Kotton: \
+             not sealed, and they won’t follow changes you make here.",
+        ),
+        (
+            SavingOut,
+            kept_both(1, 1),
+            "Exported 1 file. The copy is an ordinary file on this computer, outside Kotton: \
+             not sealed, and it won’t follow changes you make here. \
+             1 had a name already there and was saved as “name (2)”.",
+        ),
+    ] {
+        assert_eq!(said_of(way, end), fine(words));
+    }
+}
+
+#[test]
+fn files_left_out_are_named_with_the_reason_and_drawn_as_a_problem() {
+    use LeftOutReason::{NameNotUsable, NotAFile, NotReadable, TooLarge};
+    let left = [
+        ("a.mov", TooLarge),
+        ("notes", NotAFile),
+        ("c.pdf", NotReadable),
+    ];
+    assert_eq!(
+        said_of(BringingIn, ended(9, &left)),
+        trouble(
+            "Imported 9 of 12. 3 could not be brought in: “a.mov” is too large; \
+             “notes” is not a file; “c.pdf” could not be read."
+        )
+    );
+    assert_eq!(
+        said_of(BringingIn, ended(1, &[("a\\b", NameNotUsable)])),
+        trouble("Imported 1 of 2. 1 could not be brought in: “a\\b” has a name Kotton can’t use.")
+    );
+    // An export is named by where it is in the tree.
+    let left = [("Notes/a:b", NameNotUsable), ("Notes/c.txt", NotReadable)];
+    assert_eq!(
+        said_of(SavingOut, ended(1, &left)),
+        trouble(
+            "Exported 1 of 3. 2 could not be exported: “a:b” has a name this computer can’t use; \
+             “c.txt” could not be read."
+        )
+    );
+}
+
+#[test]
+fn files_left_out_with_no_name_are_counted() {
+    let unnamed = |copied, left: &[_], more| {
+        let end = ended(copied, left);
+        TransferOutcome {
+            left_out_count: end.left_out_count + more,
+            ..end
+        }
+    };
+    let left = [("c.pdf", LeftOutReason::NotReadable)];
+    for (end, words) in [
+        (
+            unnamed(9, &left, 2),
+            "Imported 9 of 12. 3 could not be brought in: “c.pdf” could not be read; and 2 more.",
+        ),
+        (
+            unnamed(0, &[], 2),
+            "Imported 0 of 2. 2 could not be brought in.",
+        ),
+    ] {
+        assert_eq!(said_of(BringingIn, end), trouble(words));
+    }
+}
+
+#[test]
+fn a_place_that_takes_no_more_says_where_it_stopped() {
+    use LeftOutReason::{NotReached, NotWritten, TooLarge};
+    let after = |n| vec![("later", NotReached); n];
+    let stopped = |at, n| [vec![(at, NotWritten)], after(n)].concat();
+    assert_eq!(
+        said_of(BringingIn, ended(5, &stopped("d.mov", 6))),
+        trouble(
+            "Imported 5 of 12, then stopped: Kotton could not keep “d.mov”. \
+             This device may be out of space. 6 were not reached."
+        )
+    );
+    assert_eq!(
+        said_of(SavingOut, ended(1, &stopped("Films/b.mov", 1))),
+        trouble(
+            "Exported 1 of 3, then stopped: “b.mov” could not be written. \
+             The place you picked may be full. 1 was not reached."
+        )
+    );
+    // The last file, and one left out before it.
+    let left = [("a.mov", TooLarge), ("d.mov", NotWritten)];
+    assert_eq!(
+        said_of(BringingIn, ended(0, &left)),
+        trouble(
+            "Imported 0 of 2, then stopped: Kotton could not keep “d.mov”. \
+             This device may be out of space. 1 could not be brought in: “a.mov” is too large."
+        )
+    );
+    // Only so many are named, and the rest are counted.
+    let end = TransferOutcome {
+        left_out_count: 100,
+        ..ended(100, &stopped("d.mov", words::LEFT_OUT_NAMED - 1))
+    };
+    let (said, _) = said_of(BringingIn, end).unwrap();
+    assert!(said.starts_with("Imported 100 of 200, then stopped:"));
+    assert!(said.ends_with(" 99 were not reached."), "{said}");
+}
+
+#[test]
+fn a_transfer_cut_short_is_said_when_files_next_starts() {
+    for (way, words) in [
+        (
+            BringingIn,
+            "The last import was cut short. \
+             Some files may not have come in; the ones that did are in the list.",
+        ),
+        (
+            SavingOut,
+            "The last export was cut short. Some copies may not have been saved.",
+        ),
+    ] {
+        let tree = tree(&["a.txt"]);
+        *tree.transfer.borrow_mut() = Some(Transfer {
+            direction: way,
+            state: TransferState::Over(TransferOutcome {
+                cut_short: true,
+                ..ended(0, &[])
+            }),
+        });
+        // As the app starts.
+        let mut screen = Screen::default();
+        screen.go(&tree, &Go::Folder(String::new()));
+        screen.look(&tree, true);
+        assert_eq!(said(&screen), trouble(words));
+        screen.press(&tree, "a.txt");
+        screen.look(&tree, false);
+        assert_eq!(said(&screen), None, "once");
+    }
+}
+
+#[test]
+fn how_it_ended_is_said_until_the_next_click_elsewhere() {
+    let clicks: [fn(&Tree, &mut Screen); 5] = [
+        |tree, screen| screen.press(tree, "Notes/a.txt"),
+        |tree, screen| screen.go(tree, &Go::Folder(String::new())),
+        |tree, screen| screen.go(tree, &Go::Deleted),
+        |tree, screen| screen.more(tree),
+        |tree, screen| screen.act(tree, Does::Ask, Instant::now),
+    ];
+    for click in clicks {
+        let (tree, mut screen) = notes();
+        let over = TransferState::Over(ended(1, &[]));
+        stands(&tree, &mut screen, BringingIn, over);
+        // To turn to the window, or to press nothing in it, is no click elsewhere.
+        screen.look(&tree, false);
+        assert!(said(&screen).is_some());
+        // Kotton answers with the same until the next ask, and it is not said again.
+        click(&tree, &mut screen);
+        screen.look(&tree, false);
+        assert_eq!(said(&screen), None);
+        screen.told(&tree);
+        assert_eq!(said(&screen), None);
+    }
+}
+
+#[test]
+fn the_last_result_is_not_said_of_the_next_ask() {
+    let (tree, mut screen) = notes();
+    let over = |copied| TransferState::Over(ended(copied, &[]));
+    stands(&tree, &mut screen, BringingIn, over(12));
+    // Kotton has the ask once the click is answered, and until then answers with the last.
+    click(&tree, &mut screen, Does::Import);
+    assert_eq!(said(&screen), None);
+    stands(&tree, &mut screen, BringingIn, over(1));
+    let words = "Imported 1 file. The original is still on your computer.";
+    assert_eq!(said(&screen), fine(words));
+}
+
+#[test]
+fn a_refusal_that_comes_after_the_ask_was_taken_is_said() {
+    let why = "This computer has no file picker Kotton can open.";
+    for (does, way) in [(Does::Import, BringingIn), (Does::Export, SavingOut)] {
+        let (tree, mut screen) = notes();
+        let last = TransferState::Over(ended(12, &[]));
+        stands(&tree, &mut screen, way, last);
+        click(&tree, &mut screen, does);
+        assert_eq!(said(&screen), None, "neither the last result nor this one");
+        let refused = TransferState::Over(TransferOutcome {
+            picked: false,
+            refused: Some(why.to_owned()),
+            ..ended(0, &[])
+        });
+        stands(&tree, &mut screen, way, refused);
+        assert_eq!(said(&screen), trouble(why));
+        assert!(screen.imports() && screen.exports(), "to be asked again");
+    }
+}
+
+#[test]
+fn a_result_leaves_the_question_beneath_it_as_it_was() {
+    let (tree, mut screen) = notes();
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    click(&tree, &mut screen, Does::Ask);
+    let over = TransferState::Over(ended(1, &[]));
+    stands(&tree, &mut screen, BringingIn, over);
+    assert!(asked(&screen) && said(&screen).is_some());
 }

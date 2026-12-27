@@ -12,7 +12,7 @@ use crate::deleted::{Kept, Panel};
 use crate::screen::{Go, Screen};
 use crate::store::{now, Tree};
 use crate::window::{Body, End, Entry, Strip};
-use crate::words;
+use crate::words::{self, Line};
 
 kotton_sdk::app_state!(Screen);
 
@@ -93,6 +93,7 @@ fn Folder() -> Element {
                     }
                 },
             }
+            Copying {}
             Chosen {}
         }
     }
@@ -120,17 +121,24 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
                     }
                 }
             }
-            if deletes {
-                Button { says: "Delete folder", onclick: move |_| act(Does::AskFolder) }
-            }
-            if state(|s| s.offers_deleted()) {
-                div {
-                    class: "button bin",
-                    role: "button",
-                    tabindex: "0",
-                    "aria-label": words::DELETED,
-                    onclick: move |_| update(|s| s.go(&Tree, &Go::Deleted)),
-                    Icon { shape: Shape::Bin }
+            if state(|s| s.deleted.is_none()) {
+                div { class: "choices",
+                    if state(|s| s.imports()) {
+                        Button { says: "Import", onclick: move |_| act(Does::Import) }
+                    }
+                    if deletes {
+                        Button { says: "Delete folder", onclick: move |_| act(Does::AskFolder) }
+                    }
+                    if state(|s| s.offers_deleted()) {
+                        div {
+                            class: "button bin",
+                            role: "button",
+                            tabindex: "0",
+                            "aria-label": words::DELETED,
+                            onclick: move |_| update(|s| s.go(&Tree, &Go::Deleted)),
+                            Icon { shape: Shape::Bin }
+                        }
+                    }
                 }
             }
         }
@@ -181,10 +189,7 @@ fn Rest(end: End) -> Element {
 }
 
 fn more(_: Event<MouseData>) {
-    update(|s| match &mut s.deleted {
-        Some(deleted) => deleted.more(&Tree),
-        None => s.window.more(&Tree),
-    });
+    update(|s| s.more(&Tree));
 }
 
 #[component]
@@ -207,11 +212,37 @@ fn Row(entry: Rc<Entry>, when: String, chosen: bool) -> Element {
             class: if chosen { "row chosen" } else { "row" },
             role: "button",
             tabindex: "0",
-            onclick: move |_| update(|s| s.window.press(&Tree, &path)),
+            onclick: move |_| update(|s| s.press(&Tree, &path)),
             Icon { shape }
             div { class: "name", "{name}" }
             div { class: "cell size", "{size}" }
             div { class: "cell when", "{when}" }
+        }
+    }
+}
+
+/// What the panel says of a transfer. It is above what is selected, so that a line which comes or
+/// goes moves no button there.
+#[component]
+fn Copying() -> Element {
+    let Some(line) = state(|s| s.line().cloned()) else {
+        return rsx! {};
+    };
+    let Line {
+        says,
+        more,
+        problem,
+    } = line;
+    rsx! {
+        div { class: "panel transfer", role: if problem { "alert" } else { "status" },
+            div { class: "about",
+                if !says.is_empty() {
+                    div { class: "title", "{says}" }
+                }
+                if !more.is_empty() {
+                    div { class: if problem { "problem" } else { "detail" }, "{more}" }
+                }
+            }
         }
     }
 }
@@ -239,7 +270,7 @@ fn About(entry: Entry, strip: Strip) -> Element {
     } else {
         words::size(entry.size)
     };
-    let choices = choices::listed(strip);
+    let choices = choices::listed(strip, state(|s| s.exports()));
     match strip {
         Strip::Asking => rsx! {
             Question { asks: words::delete(&name, entry.is_dir), choices }
@@ -318,6 +349,7 @@ fn Deleted() -> Element {
                     DeletedRows {}
                 },
             }
+            Copying {}
             DeletedChosen {}
         }
     }
@@ -359,11 +391,7 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             class: if chosen { "row chosen" } else { "row" },
             role: "button",
             tabindex: "0",
-            onclick: move |_| update(|s| {
-                if let Some(deleted) = &mut s.deleted {
-                    deleted.press(&id);
-                }
-            }),
+            onclick: move |_| update(|s| s.press(&Tree, &id)),
             Icon { shape: Shape::File }
             div { class: "name", "{name}" }
             div { class: "cell place", "{place}" }
