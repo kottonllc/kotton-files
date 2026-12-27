@@ -1585,7 +1585,7 @@ fn a_transfer_cut_short_is_said_when_files_next_starts() {
     for (way, words) in [
         (
             BringingIn,
-            "The last import was cut short when Kotton stopped. \
+            "The last import was cut short. \
              Some files may not have come in; the ones that did are in the list.",
         ),
         (

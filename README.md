@@ -65,7 +65,8 @@ tells an app where the person is.
 - Put back or delete for good more than one file at a time.
 - Open a file.
 - Bring in a folder, or export one, or export more than one file at a time.
-- Show how far a copy is, or stop it. Closing the window stops it after the file in flight.
+- Show how far a copy is, or stop it. Closing the window ends it: the files already copied stay, and
+  the one in flight is not kept.
 - Share or search.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.

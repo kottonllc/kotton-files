@@ -261,7 +261,7 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     if end.cut_short {
         return Some(if imports {
             problem(
-                "The last import was cut short when Kotton stopped.",
+                "The last import was cut short.",
                 "Some files may not have come in; the ones that did are in the list.".to_owned(),
             )
         } else {
