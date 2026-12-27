@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The whole window: the sidebar, and beside it a folder or Recently deleted.
+//! The whole window: the sidebar, and beside it a folder or Trash.
 
 use std::time::Instant;
 
@@ -22,13 +22,13 @@ pub const PLACES: [&str; 2] = ["Documents", "Photos"];
 #[derive(Debug, Default)]
 pub struct Screen {
     pub window: Window,
-    /// Recently deleted, while it is what the window shows.
+    /// Trash, while it is what the window shows.
     pub deleted: Option<Deleted>,
     /// Which of [`PLACES`] are there.
     places: [bool; PLACES.len()],
     /// Whether this app may see what was deleted.
     sees_deleted: bool,
-    /// What the listings of each Recently deleted that was left add up to.
+    /// What the listings of each Trash that was left add up to.
     left: u64,
     /// When the last question was asked.
     asked: Option<Instant>,
@@ -122,7 +122,7 @@ impl Screen {
         rows
     }
 
-    /// Whether a way to Recently deleted is offered beside the path, for a window with no room for
+    /// Whether a way to Trash is offered beside the path, for a window with no room for
     /// the sidebar: where this app may see it, and is not there already.
     pub fn offers_deleted(&self) -> bool {
         self.sees_deleted && self.deleted.is_none()
