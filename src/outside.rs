@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The files open in another program of the computer's, as Kotton says each stands.
+
+use kotton_sdk::fs::OutsideState;
+
+use crate::window::Store;
+use crate::words::{self, Line};
+
+/// A directory Files was given. It has one, the person's whole tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Root,
+}
+
+/// Where a file is: the directory, and its path beneath that. Two directories can each have a file
+/// of one path, so a path alone names none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct At {
+    pub dir: Dir,
+    pub path: String,
+}
+
+/// How one file stands that was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub at: At,
+    pub state: OutsideState,
+    /// How many saves were brought back.
+    pub saves: u32,
+    /// Why it was not opened, or why its last save did not come back, in words to show.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Outside {
+    files: Vec<Standing>,
+    /// The file asked for last. The ask leaves with the answer to the click, so until Kotton says
+    /// that something changed, what it answers of this file is how an ask before stood.
+    asked: Option<At>,
+    /// What the person is told, until their next click.
+    told: Vec<Line>,
+}
+
+impl Outside {
+    /// Ask that a file be opened. Kotton asks the person, and what comes of it is told.
+    pub fn open(&mut self, store: &impl Store, at: At) {
+        match store.open_outside(&at) {
+            Ok(()) => self.asked = Some(at),
+            Err(why) => self.told.push(words::trouble("", why)),
+        }
+    }
+
+    /// Say that the person is done with a file.
+    pub fn close(&mut self, store: &impl Store, at: &At) {
+        if let Err(why) = store.close_outside(at) {
+            self.told.push(words::trouble("", why));
+        }
+    }
+
+    /// Kotton said that something changed, so what it answers now is of the last ask too.
+    pub fn changed(&mut self) {
+        self.asked = None;
+    }
+
+    /// Ask how the files stand, and say whether that is news. A trouble is said once.
+    pub fn hear(&mut self, store: &impl Store) -> bool {
+        let mut files = store.outside();
+        files.retain(|file| Some(&file.at) != self.asked.as_ref());
+        if files == self.files {
+            return false;
+        }
+        for file in &files {
+            let before = self.files.iter().find(|before| before.at == file.at);
+            if let Some(why) = &file.trouble {
+                if before.is_none_or(|before| before.trouble != file.trouble) {
+                    let name = file.at.path.rsplit('/').next().unwrap_or_default();
+                    self.told.push(words::trouble(name, why.clone()));
+                }
+            }
+        }
+        self.files = files;
+        true
+    }
+
+    /// Take away what was told, which the next click does.
+    pub fn put_away(&mut self) {
+        self.told.clear();
+    }
+
+    pub fn told(&self) -> &[Line] {
+        &self.told
+    }
+
+    /// How a file stands, or `None` where it was not asked for.
+    pub fn state(&self, at: &At) -> Option<OutsideState> {
+        let file = self.files.iter().find(|file| file.at == *at)?;
+        Some(file.state)
+    }
+
+    /// Whether a file is open in another program, or the person is being asked about it.
+    pub fn is_open(&self, at: &At) -> bool {
+        matches!(
+            self.state(at),
+            Some(OutsideState::Asking | OutsideState::Open)
+        )
+    }
+}

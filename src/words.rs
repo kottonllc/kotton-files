@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
-use kotton_sdk::fs::{LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
+use kotton_sdk::fs::{LeftOut, LeftOutReason, OutsideState, TransferDirection, TransferOutcome};
 
 use crate::deleted::Kept;
 
@@ -218,7 +218,7 @@ pub fn not_put_back(answer: &str) -> &'static str {
     }
 }
 
-/// What the panel says of a transfer.
+/// What the panel says of a transfer, or of a file that did not open or come back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub says: String,
@@ -226,6 +226,26 @@ pub struct Line {
     pub more: String,
     /// Whether `more` is drawn as why something was not done.
     pub problem: bool,
+}
+
+/// What the row of a file open in another program says.
+pub const OPEN_OUTSIDE: &str = "Open in another program";
+
+/// What the panel says under a file, of how it stands in another program.
+pub fn outside(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Open => {
+            "Open in another program. What you save there comes back here, until you choose Done \
+             editing. The copy on this computer can stay readable after Kotton locks if the power \
+             is lost, or on Windows while the program still holds the file. A save made in the \
+             last two seconds before Kotton locks is not brought back."
+        }
+        OutsideState::NotRemoved => {
+            "A program is still holding this file’s copy on this computer. Close it there, and \
+             Kotton will remove the copy."
+        }
+        OutsideState::Asking | OutsideState::NotOpened | OutsideState::Closed => "",
+    }
 }
 
 /// The most files a transfer names as left out.
@@ -256,16 +276,16 @@ pub fn copying(way: TransferDirection, n: u32) -> Line {
 pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     let imports = way == TransferDirection::BringingIn;
     if let Some(why) = &end.refused {
-        return Some(problem("", why.clone()));
+        return Some(trouble("", why.clone()));
     }
     if end.cut_short {
         return Some(if imports {
-            problem(
+            trouble(
                 "The last import was cut short.",
                 "Some files may not have come in; the ones that did are in the list.".to_owned(),
             )
         } else {
-            problem(
+            trouble(
                 "The last export was cut short.",
                 "Some copies may not have been saved.".to_owned(),
             )
@@ -319,7 +339,8 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     })
 }
 
-fn problem(says: &str, more: String) -> Line {
+/// Something that was not done, and why.
+pub fn trouble(says: &str, more: String) -> Line {
     Line {
         says: says.to_owned(),
         more,
@@ -410,7 +431,7 @@ pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
 
 /// What the panel says where none was.
 pub fn unasked(answer: &str, way: TransferDirection) -> Line {
-    problem("", not_asked(answer, way).to_owned())
+    trouble("", not_asked(answer, way).to_owned())
 }
 
 /// Why a file or a folder is still there, from what the store answered.

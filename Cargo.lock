@@ -466,7 +466,7 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 [[package]]
 name = "kotton-sdk"
 version = "0.1.0"
-source = "git+https://github.com/kottonllc/kotton-sdk?rev=2802e03ab80e4b755b3bd6208a8dbcf863f81e8b#2802e03ab80e4b755b3bd6208a8dbcf863f81e8b"
+source = "git+https://github.com/kottonllc/kotton-sdk?rev=41de17c81b4a80160cc5cda067f5574379cab34b#41de17c81b4a80160cc5cda067f5574379cab34b"
 dependencies = [
  "dioxus",
  "serde",

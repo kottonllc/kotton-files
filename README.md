@@ -27,6 +27,13 @@ store: its tests run against a stand-in for one.
   it ended, until the next click on anything else: how many came, each that was left out and why,
   or that it was cut short, which is said when Files next starts. While files are being copied it
   offers no other Import or Export.
+- Use external app, beside Export, asks that the selected file be opened in the computer's own
+  program for its kind. Kotton asks the person first, on a card of its own. While it asks and while
+  the file is open, its row says `Open in another program` and the button is Done editing, since no
+  computer says when a program is done with a file. The panel says what comes back and what does not,
+  and how long the copy on the computer can stay readable. Once the file is closed the list is read
+  again. A file that was not opened, or whose save did not come back, says why above the panel, once,
+  until the next click. Where a program still holds the copy after Done editing, the panel says so.
 - Trash lists the files that are kept, newest first: name, where it was, size, when it
   was deleted and how many days are left, a part of a day counted as one. A folder is there as the
   files that were in it. A narrow window leaves out the size and then the day, and the panel about
@@ -63,7 +70,9 @@ tells an app where the person is.
 - Make or rename a folder, or rename or move a file. The contract has no rename, and an app's
   window has no text field.
 - Put back or delete for good more than one file at a time.
-- Open a file.
+- Show what is in a file, or say which program one is opened in.
+- Say under which name an edit was kept where the file had changed here meanwhile. The file is in the
+  list.
 - Bring in a folder, or export one, or export more than one file at a time.
 - Show how far a copy is, or stop it. Closing the window ends it: the files already copied stay, and
   the one in flight is not kept.
@@ -85,6 +94,7 @@ what deleting a file takes.
 | `src/style.rs` | the layout beyond the kit's |
 | `src/screen.rs` | the sidebar, which of the next two the window shows, and how a transfer stands |
 | `src/window.rs`, `src/deleted.rs` | a folder and Trash: what each shows, and what each click does |
+| `src/outside.rs` | the files open in another program: what Kotton says of each, and what is told of it |
 | `src/choices.rs` | the buttons for what is selected, their order, and how long a question waits for a yes |
 | `src/words.rs` | sizes, dates and sentences |
 | `src/view.rs`, `src/store.rs`, `src/app.rs` | the window, the files and the exports, through the kit |

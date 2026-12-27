@@ -3,9 +3,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kotton_sdk::fs::{self, PutBackAsk, Transfer, TransferDirection};
+use kotton_sdk::fs::{self, OutsideFile, PutBackAsk, Transfer, TransferDirection};
 
 use crate::deleted::Kept;
+use crate::outside::{At, Dir, Standing};
 use crate::window::{Entry, Store, PAGE};
 use crate::words;
 
@@ -96,6 +97,33 @@ impl Store for Tree {
 
     fn transfer(&self) -> Option<Transfer> {
         fs::transfer()
+    }
+
+    fn open_outside(&self, at: &At) -> Result<(), String> {
+        let Dir::Root = at.dir;
+        fs::on_root(|root| fs::open_outside(root, &at.path))
+            .inspect_err(|_| eprintln!("files: open-outside: not asked"))
+    }
+
+    fn close_outside(&self, at: &At) -> Result<(), String> {
+        let Dir::Root = at.dir;
+        fs::on_root(|root| fs::close_outside(root, &at.path))
+            .inspect_err(|_| eprintln!("files: close-outside: not closed"))
+    }
+
+    fn outside(&self) -> Vec<Standing> {
+        // With no directory nothing was asked for.
+        let files = fs::with_root(fs::outside_status).unwrap_or_default();
+        let standing = |file: OutsideFile| Standing {
+            at: At {
+                dir: Dir::Root,
+                path: file.path,
+            },
+            state: file.state,
+            saves: file.saves,
+            trouble: file.trouble,
+        };
+        files.into_iter().map(standing).collect()
     }
 }
 

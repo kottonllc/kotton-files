@@ -55,15 +55,17 @@ impl Guest for App {
         }
     }
 
-    // The frame says only that a transfer changed, and may come from anyone. What is shown is
+    // A frame says only that a transfer or a file open outside changed, and may come from anyone. What is shown is
     // what Kotton answers when it is asked.
     fn on_message(msg: String) -> Result<(), String> {
+        let mut changed = false;
         if fs::transfer_changed(&msg) {
-            let mut changed = false;
             mutate(|screen| changed = screen.told(&Tree));
-            if changed {
-                rerender();
-            }
+        } else if fs::outside_changed(&msg) {
+            mutate(|screen| changed = screen.told_outside(&Tree));
+        }
+        if changed {
+            rerender();
         }
         Ok(())
     }
