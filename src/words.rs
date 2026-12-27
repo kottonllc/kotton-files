@@ -253,10 +253,44 @@ pub fn not_deleted_yet(state: OutsideState) -> &'static str {
 
 /// What is said where the file had changed here, so that an edit was saved under another name.
 pub fn beside(name: &str, beside: &str) -> Line {
+    let says =
+        format!("“{name}” changed here while it was open. Your edit is saved as “{beside}”.");
+    news(&says, String::new())
+}
+
+/// What is said of a file's first save brought back, once the version from before is in Trash.
+pub const SAVED: &str = "Saved. The version from before is in Trash.";
+/// What is said once a file is no longer open in another program.
+pub const DONE: &str = "What you save in the other program now does not come back.";
+
+/// Why Kotton was not asked to open a file in another program, from what was answered to the ask.
+pub fn not_opened(answer: &str) -> &'static str {
+    if refused(answer) {
+        "Files is not allowed to open this in another program."
+    } else if answer.starts_with("over the limit: ") {
+        "Eight files are open in other programs. Choose Done editing on one first."
+    } else if answer == "Kotton does not open this kind of file in another program" {
+        "Kotton does not open this kind of file in another program. Export it instead."
+    } else {
+        "This file could not be opened in another program."
+    }
+}
+
+/// Something that went as it should.
+pub fn news(says: &str, more: String) -> Line {
     Line {
-        says: format!("“{name}” changed here while it was open. Your edit is saved as “{beside}”."),
-        more: String::new(),
+        says: says.to_owned(),
+        more,
         problem: false,
+    }
+}
+
+/// Why a file is not closed, from what was answered to Done editing.
+pub fn not_closed(answer: &str) -> &'static str {
+    if answer == "not open outside" {
+        "This file is no longer open in another program."
+    } else {
+        "Kotton could not finish with this file. Choose Done editing again."
     }
 }
 
@@ -269,10 +303,10 @@ pub fn last(path: &str) -> &str {
 pub fn outside(state: OutsideState) -> &'static str {
     match state {
         OutsideState::Open => {
-            "Open in another program. What you save there comes back here, until you choose Done \
-             editing. The copy on this computer can stay readable after Kotton locks if the power \
-             is lost, or on Windows while the program still holds the file. A save made in the \
-             last two seconds before Kotton locks is not brought back."
+            "What you save there comes back here until you choose Done editing, or Kotton locks or \
+             quits. Then the copy on this computer is removed. It can stay readable longer if the \
+             power is lost, or on Windows while the program holds it. A save in the last two \
+             seconds before a lock, or after it, does not come back."
         }
         OutsideState::NotRemoved => {
             "A program is still holding this file’s copy on this computer. Close it there, and \

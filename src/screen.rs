@@ -250,8 +250,8 @@ impl Screen {
         self.imports() && file
     }
 
-    /// What is told of files opened in another program: one that did not open or come back, or came
-    /// back under another name, or is not deleted yet.
+    /// What is told of files opened in another program: one that did not open, whose save came
+    /// back or did not, that is done with, or that is not deleted yet.
     pub fn told_of_outside(&self) -> &[Line] {
         self.outside.told()
     }

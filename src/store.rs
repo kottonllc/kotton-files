@@ -121,6 +121,7 @@ impl Store for Tree {
             },
             state: file.state,
             saves: file.saves,
+            kept_before: file.kept_before,
             beside: file.beside,
             trouble: file.trouble,
         };

@@ -32,9 +32,11 @@ store: its tests run against a stand-in for one.
   of the file says `Waiting for your answer`. While the file is open it says `Open in another program`
   and the button is Done editing, since no computer says when a program is done with a file. The panel says what comes back and what does not,
   and how long the copy on the computer can stay readable. Once the file is closed the list is read
-  again. A file that was not opened, or whose save did not come back, says why above the panel, once,
-  until the next click, and so is the other name an edit was saved under where the file had changed
-  here meanwhile. A file that is open, or asked about, is not deleted: Files says what to do first. Where a program still holds the copy after Done editing, the panel says so.
+  again. Above the panel, once and until the next click, Files says why a file was not opened or a
+  save did not come back, that the version from before is in Trash, under which other name an edit was
+  saved where the file had changed here meanwhile, and, once it is closed, that what is saved in the
+  other program no longer comes back. A file that is open, or asked about, is not deleted: Files says
+  what to do first. Where a program still holds the copy after Done editing, the panel says so.
 - Trash lists the files that are kept, newest first: name, where it was, size, when it
   was deleted and how many days are left, a part of a day counted as one. A folder is there as the
   files that were in it. A narrow window leaves out the size and then the day, and the panel about

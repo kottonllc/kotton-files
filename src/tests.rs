@@ -1709,6 +1709,7 @@ fn stand_outside(tree: &Tree, screen: &mut Screen, files: &[(&str, OutsideState,
         at: at(path),
         state: *state,
         saves: 0,
+        kept_before: false,
         beside: None,
         trouble: trouble.map(str::to_owned),
     };
@@ -1723,7 +1724,7 @@ fn at(path: &str) -> At {
     }
 }
 
-/// What is told of files opened outside: of which, and why.
+/// What is told of files opened outside that is a problem: of which, and why.
 fn told(screen: &Screen) -> Vec<(&str, &str)> {
     let lines = screen.told_of_outside().iter();
     lines
@@ -1749,10 +1750,11 @@ const DONE: [&str; 3] = ["Export", "Done editing", "Delete"];
 
 #[test]
 fn each_state_has_its_mark_its_button_and_its_words() {
-    let open = "Open in another program. What you save there comes back here, until you choose \
-                Done editing. The copy on this computer can stay readable after Kotton locks if \
-                the power is lost, or on Windows while the program still holds the file. A save \
-                made in the last two seconds before Kotton locks is not brought back.";
+    let open =
+        "What you save there comes back here until you choose Done editing, or Kotton locks \
+                or quits. Then the copy on this computer is removed. It can stay readable longer \
+                if the power is lost, or on Windows while the program holds it. A save in the \
+                last two seconds before a lock, or after it, does not come back.";
     let held = "A program is still holding this file’s copy on this computer. Close it there, and \
                 Kotton will remove the copy.";
     for (state, marked, buttons, words) in [
@@ -1854,19 +1856,94 @@ fn a_save_that_did_not_come_back_is_said() {
 }
 
 #[test]
-fn an_ask_that_is_refused_says_why_in_the_words_it_came_with() {
-    let (tree, mut screen) = notes();
-    let why = "Kotton does not open this kind of file in another program";
-    tree.unasked.set(Some(why));
-    click(&tree, &mut screen, Does::OpenOutside);
-    assert_eq!(told(&screen), [("", why)]);
-    screen.press(&tree, A);
-    assert!(told(&screen).is_empty(), "until the next click");
+fn an_ask_to_open_or_close_that_is_refused_says_why_in_files_words() {
+    for (does, answer, why) in [
+        (
+            Does::OpenOutside,
+            "over the limit: an app may have 8 files open outside at once",
+            "Eight files are open in other programs. Choose Done editing on one first.",
+        ),
+        (
+            Does::OpenOutside,
+            "Kotton does not open this kind of file in another program",
+            "Kotton does not open this kind of file in another program. Export it instead.",
+        ),
+        (
+            Does::OpenOutside,
+            "permission denied: 'Your files' is read-only",
+            "Files is not allowed to open this in another program.",
+        ),
+        (
+            Does::OpenOutside,
+            "files.open-outside 'Notes/a.txt': the host could not do this",
+            "This file could not be opened in another program.",
+        ),
+        (
+            Does::CloseOutside,
+            "not open outside",
+            "This file is no longer open in another program.",
+        ),
+        (
+            Does::CloseOutside,
+            "files.close-outside 'Notes/a.txt': the host could not do this",
+            "Kotton could not finish with this file. Choose Done editing again.",
+        ),
+    ] {
+        let (tree, mut screen) = notes();
+        if does == Does::CloseOutside {
+            stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+        }
+        tree.unasked.set(Some(answer));
+        click(&tree, &mut screen, does);
+        assert_eq!(told(&screen), [("", why)]);
+        screen.press(&tree, A);
+        assert!(told(&screen).is_empty(), "until the next click");
+    }
+}
 
+/// What is told of files opened outside that is no problem.
+fn news(screen: &Screen) -> Vec<(&str, &str)> {
+    let lines = screen.told_of_outside().iter();
+    lines
+        .inspect(|line| assert!(!line.problem))
+        .map(|line| (line.says.as_str(), line.more.as_str()))
+        .collect()
+}
+
+#[test]
+fn the_first_save_says_that_the_version_from_before_is_in_trash() {
+    let (tree, mut screen) = notes();
+    let saved = |screen: &mut Screen, saves, kept_before| {
+        tree.outside.borrow_mut()[0].saves = saves;
+        tree.outside.borrow_mut()[0].kept_before = kept_before;
+        screen.told_outside(&tree);
+    };
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
-    tree.unasked.set(Some("not open outside"));
-    click(&tree, &mut screen, Does::CloseOutside);
-    assert_eq!(told(&screen), [("", "not open outside")]);
+    saved(&mut screen, 1, false);
+    assert!(news(&screen).is_empty(), "Kotton does not say that it is");
+    saved(&mut screen, 2, true);
+    let words = "Saved. The version from before is in Trash.";
+    assert_eq!(news(&screen), [("a.txt", words)]);
+    screen.press(&tree, A);
+    saved(&mut screen, 3, true);
+    assert!(news(&screen).is_empty(), "once");
+}
+
+#[test]
+fn the_end_says_once_that_later_saves_do_not_come_back() {
+    let words = "What you save in the other program now does not come back.";
+    for over in [OutsideState::Closed, OutsideState::NotRemoved] {
+        let (tree, mut screen) = notes();
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+        click(&tree, &mut screen, Does::CloseOutside);
+        assert!(news(&screen).is_empty(), "it is not over yet");
+        stand_outside(&tree, &mut screen, &[(A, over, None)]);
+        assert_eq!(news(&screen), [("a.txt", words)]);
+        screen.press(&tree, A);
+        // A copy that was still held is removed.
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
+        assert!(news(&screen).is_empty(), "once");
+    }
 }
 
 #[test]
@@ -1896,6 +1973,7 @@ fn a_file_open_when_files_starts_is_marked() {
         at: at("a.txt"),
         state: OutsideState::Open,
         saves: 1,
+        kept_before: false,
         beside: None,
         trouble: None,
     });
@@ -1938,7 +2016,11 @@ fn an_edit_kept_under_another_name_is_said_once() {
     }
     tree.outside.borrow_mut()[0].state = OutsideState::Closed;
     screen.told_outside(&tree);
-    assert!(screen.told_of_outside().is_empty());
+    assert_eq!(
+        news(&screen),
+        [("a.txt", words::DONE)],
+        "not the name again"
+    );
 }
 
 #[test]

@@ -27,6 +27,8 @@ pub struct Standing {
     pub state: OutsideState,
     /// How many saves were brought back.
     pub saves: u32,
+    /// Whether the version from before is in Trash.
+    pub kept_before: bool,
     /// The name its edit was saved under, where the file had changed here meanwhile.
     pub beside: Option<String>,
     /// Why it was not opened, or why its last save did not come back, in words to show.
@@ -48,13 +50,17 @@ impl Outside {
     pub fn open(&mut self, store: &impl Store, at: At) {
         match store.open_outside(&at) {
             Ok(()) => self.asked = Some(at),
-            Err(why) => self.told.push(words::trouble("", why)),
+            Err(answer) => {
+                let why = words::not_opened(&answer).to_owned();
+                self.told.push(words::trouble("", why));
+            }
         }
     }
 
     /// Say that the person is done with a file.
     pub fn close(&mut self, store: &impl Store, at: &At) {
-        if let Err(why) = store.close_outside(at) {
+        if let Err(answer) = store.close_outside(at) {
+            let why = words::not_closed(&answer).to_owned();
             self.told.push(words::trouble("", why));
         }
     }
@@ -64,8 +70,8 @@ impl Outside {
         self.asked = None;
     }
 
-    /// Ask how the files stand, and say whether that is news. A trouble is said once, and so is the
-    /// other name an edit was saved under.
+    /// Ask how the files stand, and say whether that is news. Each thing is said once: a
+    /// first save, the other name an edit was saved under, a trouble, and the end.
     pub fn hear(&mut self, store: &impl Store) -> bool {
         let mut files = store.outside();
         files.retain(|file| Some(&file.at) != self.asked.as_ref());
@@ -75,6 +81,18 @@ impl Outside {
         for file in &files {
             let before = self.files.iter().find(|before| before.at == file.at);
             let name = words::last(&file.at.path);
+            let mut news = Vec::new();
+            if file.kept_before && !before.is_some_and(|before| before.kept_before) {
+                news.push(words::SAVED);
+            }
+            let was_open = before.is_some_and(|before| before.state == OutsideState::Open);
+            let over = matches!(file.state, OutsideState::Closed | OutsideState::NotRemoved);
+            if was_open && over {
+                news.push(words::DONE);
+            }
+            if !news.is_empty() {
+                self.told.push(words::news(name, news.join(" ")));
+            }
             if let Some(beside) = &file.beside {
                 if before.is_none_or(|before| before.beside != file.beside) {
                     self.told.push(words::beside(name, words::last(beside)));
