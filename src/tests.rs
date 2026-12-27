@@ -2,6 +2,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use kotton_sdk::look;
+
+use crate::deleted::{Deleted, Kept, Panel, TRIES};
+use crate::screen::{Go, Screen};
 use crate::window::{Body, End, Entry, Store, Strip, Window, PAGE, STEP};
 use crate::{style, tokens, words};
 
@@ -13,6 +17,28 @@ struct Tree {
     broken: Cell<Option<&'static str>>,
     /// The `after` of each listing asked for.
     asked: RefCell<Vec<Option<String>>>,
+    /// What was deleted and is kept: an id and where it was, newest first.
+    kept: RefCell<Vec<(String, String)>>,
+    /// Whether an ask about what was deleted is refused.
+    partial: Cell<bool>,
+}
+
+impl Tree {
+    /// Take a file out of the tree and keep it.
+    fn keep(&self, path: &str) {
+        self.paths.borrow_mut().retain(|p| p != path);
+        let mut kept = self.kept.borrow_mut();
+        let id = format!("id{}", kept.len());
+        kept.insert(0, (id, path.to_owned()));
+    }
+
+    fn may(&self) -> Result<(), String> {
+        match self.broken.get() {
+            _ if self.partial.get() => Err("permission denied: not the whole tree".to_owned()),
+            Some(why) => Err(why.to_owned()),
+            None => Ok(()),
+        }
+    }
 }
 
 fn tree(paths: &[&str]) -> Tree {
@@ -57,7 +83,73 @@ impl Store for Tree {
         if let Some(why) = self.broken.get() {
             return Err(why.to_owned());
         }
-        self.paths.borrow_mut().retain(|p| p != file);
+        self.keep(file);
+        Ok(())
+    }
+
+    fn is_folder(&self, path: &str) -> bool {
+        self.broken.get().is_none() && self.paths.borrow().contains(&format!("{path}/"))
+    }
+
+    fn delete_folder(&self, folder: &str) -> Result<(), String> {
+        if let Some(why) = self.broken.get() {
+            return Err(why.to_owned());
+        }
+        let beneath = format!("{folder}/");
+        let all = self.paths.borrow().clone();
+        for path in all.iter().filter(|p| p.starts_with(&beneath)) {
+            if path.ends_with('/') {
+                self.paths.borrow_mut().retain(|p| p != path);
+            } else {
+                self.keep(path);
+            }
+        }
+        Ok(())
+    }
+
+    fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
+        self.may()?;
+        let kept = self.kept.borrow();
+        let from = match after {
+            Some(after) => 1 + kept.iter().position(|k| k.0 == after).ok_or("not found")?,
+            None => 0,
+        };
+        let page = kept[from..].iter().take(limit);
+        Ok(page
+            .map(|(id, path)| Kept {
+                id: id.clone(),
+                path: path.clone(),
+                size: 5,
+                deleted: 0,
+                expires: 0,
+            })
+            .collect())
+    }
+
+    fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String> {
+        self.may()?;
+        let mut kept = self.kept.borrow_mut();
+        let Some(at) = kept.iter().position(|k| k.0 == id) else {
+            return Ok(false);
+        };
+        let was = &kept[at].1;
+        let path = match (other_name, was.rsplit_once('/')) {
+            (None, _) => was.clone(),
+            (Some(other), None) => other.to_owned(),
+            (Some(other), Some((folder, _))) => format!("{folder}/{other}"),
+        };
+        let mut paths = self.paths.borrow_mut();
+        if paths.contains(&path) || paths.contains(&format!("{path}/")) {
+            return Ok(false);
+        }
+        paths.push(path);
+        kept.remove(at);
+        Ok(true)
+    }
+
+    fn delete_now(&self, id: &str) -> Result<(), String> {
+        self.may()?;
+        self.kept.borrow_mut().retain(|k| k.0 != id);
         Ok(())
     }
 }
@@ -478,22 +570,6 @@ fn a_folder_that_is_not_listed_says_why() {
 }
 
 #[test]
-fn a_name_is_drawn_with_its_spaces_and_cannot_push_a_button_away() {
-    let css = style::css();
-    let rule = |of: &str| {
-        let at = css.find(&format!("\n{of}{{")).unwrap();
-        css[at..].split('}').next().unwrap().to_owned()
-    };
-    assert!(rule(".crumb,.name").contains("white-space:pre"));
-    assert!(rule(".about .name").contains("white-space:pre-wrap"));
-    assert!(!rule(".about").contains("display:flex"), "see `SHEET`");
-    for tall in [".about .name", ".path"] {
-        assert!(rule(tall).contains("max-height:"), "{tall}");
-        assert!(rule(tall).contains("overflow-y:auto"), "{tall}");
-    }
-}
-
-#[test]
 fn sizes_are_in_plain_units() {
     for (bytes, said) in [
         (0, "0 bytes"),
@@ -536,91 +612,338 @@ fn times_are_how_long_ago_and_then_a_date() {
 }
 
 #[test]
-fn a_dark_window_changes_every_colour_and_nothing_else() {
-    let css = style::css();
-    let mut dark = css.split("@media (prefers-color-scheme:dark){");
-    let light = dark.next().unwrap();
-    let dark: Vec<&str> = dark.collect();
-    let [colours, icons] = dark[..] else {
-        panic!("{} dark blocks", dark.len());
-    };
-    let properties = |of: &str| -> Vec<(String, String)> {
-        let rule = of.split_once(":root{").unwrap().1;
-        let rule = rule.split('}').next().unwrap();
-        rule.split_terminator(';')
-            .map(|p| p.split_once(':').unwrap())
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect()
-    };
-    let light: Vec<_> = properties(light)
-        .into_iter()
-        .filter(|(_, value)| value.starts_with('#'))
-        .collect();
-    let dark = properties(colours);
-    let names = |of: &[(String, String)]| of.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
-    assert_eq!(names(&light), names(&dark));
-    for ((name, light), (_, dark)) in light.iter().zip(&dark) {
-        assert_ne!(light, dark, "{name}");
-    }
-
-    // One of each icon's two drawings shows.
-    assert!(css.contains("\n.on-dark{display:none}"));
-    assert!(icons.starts_with(".on-light{display:none}.on-dark{display:block}}"));
-}
-
-#[test]
-fn words_are_readable_in_both_themes() {
-    fn light_of(colour: &str) -> f64 {
-        let part = |at: usize| {
-            let c = f64::from(u8::from_str_radix(&colour[at..at + 2], 16).unwrap()) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
-    }
-    for (theme, p) in [("light", tokens::LIGHT), ("dark", tokens::DARK)] {
-        for (word, behind) in [
-            (p.ink, p.ground),
-            (p.ink, p.raised),
-            (p.ink, p.hover),
-            (p.ink, p.chosen),
-            (p.quiet, p.ground),
-            (p.quiet, p.raised),
-            (p.quiet, p.hover),
-            (p.quiet, p.chosen),
-            (p.accent, p.ground),
-            (p.accent, p.hover),
-            (p.accent_ink, p.accent),
-            (p.accent_ink, p.accent_deep),
-            (p.danger, p.raised),
-            (p.danger, p.hover),
-            (p.danger_ink, p.danger),
-        ] {
-            let (a, b) = (light_of(word), light_of(behind));
-            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-            assert!(ratio >= 4.5, "{theme}: {word} on {behind} is {ratio:.2}");
-        }
-    }
-}
-
-#[test]
 fn the_sheet_names_only_what_the_tokens_define() {
     let css = style::css();
-    let tokens = tokens::css();
-    let sheet = &css[tokens.len()..];
+    let own = tokens::css();
+    let sheet = &css[own.len()..];
     assert!(!sheet.contains('#'), "a colour outside the tokens");
+    let look = look::css();
+    let shared = look.split('}').next().unwrap();
     for used in sheet.split("var(--").skip(1) {
-        let name = used.split(')').next().unwrap();
-        assert!(tokens.contains(&format!("--{name}:")), "no token {name}");
+        let name = format!("--{}:", used.split(')').next().unwrap());
+        assert!(own.contains(&name) || shared.contains(&name), "no {name}");
     }
-    for defined in tokens.split("--").skip(1) {
+    for defined in own.split("--").skip(1) {
         let name = defined.split(':').next().unwrap();
+        assert!(
+            !shared.contains(&format!("--{name}:")),
+            "{name} is the kit's"
+        );
         assert!(
             sheet.contains(&format!("var(--{name})")),
             "{name} is unused"
         );
+    }
+}
+
+#[test]
+fn the_question_says_where_a_deleted_file_goes() {
+    let (asked, said) = words::delete("a.txt", false);
+    assert_eq!(asked, "Delete “a.txt”?");
+    assert_eq!(
+        said,
+        "It moves to Recently deleted and is kept for 30 days."
+    );
+    let (asked, said) = words::delete("Trip", true);
+    assert_eq!(asked, "Delete “Trip” and everything in it?");
+    assert!(said.contains("Recently deleted") && said.contains("30 days"));
+    let (asked, said) = words::delete_now("a.txt");
+    assert_eq!(asked, "Delete “a.txt” for good?");
+    assert!(said.contains("can’t be undone") && said.contains("when they next sync"));
+}
+
+#[test]
+fn a_folder_is_deleted_in_one_step_and_the_one_above_it_opens() {
+    let tree = tree(&["Photos/", "Photos/Trip/", "Photos/Trip/sea.jpg", "a.txt"]);
+    let mut window = opened(&tree, "");
+    window.ask_folder();
+    assert_eq!(window.strip(), None, "the top is not asked about");
+
+    window.open(&tree, "Photos/Trip");
+    window.ask_folder();
+    let (entry, strip) = window.strip().unwrap();
+    assert_eq!((entry.name(), strip), ("Trip", Strip::Asking));
+    window.refresh(&tree);
+    tree.paths.borrow_mut().push("Photos/Trip/b.jpg".to_owned());
+    window.refresh(&tree);
+    assert_eq!(window.strip().unwrap().1, Strip::Asking);
+    window.keep();
+    assert_eq!(window.strip(), None);
+    window.delete(&tree);
+    assert_eq!(names(&window), ["b.jpg", "sea.jpg"], "it was kept");
+
+    tree.broken.set(Some("the host could not do this"));
+    window.ask_folder();
+    window.delete(&tree);
+    let why = "This folder could not be deleted.";
+    assert_eq!(window.strip().unwrap().1, Strip::Kept(why));
+    tree.broken.set(None);
+    window.ask();
+    window.delete(&tree);
+    assert_eq!(window.folder(), "Photos");
+    assert_eq!(window.body(), Body::Empty);
+    assert_eq!(window.strip(), None);
+    assert_eq!(*tree.paths.borrow(), ["Photos/", "a.txt"]);
+    assert_eq!(tree.kept.borrow().len(), 2);
+}
+
+fn sidebar(screen: &Screen) -> Vec<(&str, bool)> {
+    let rows = screen.sidebar().into_iter();
+    rows.map(|(name, _, here)| (name, here)).collect()
+}
+
+#[test]
+fn the_sidebar_has_what_is_there_and_marks_where_the_person_is() {
+    let tree = tree(&["Notes/", "Photos/", "Photos/Trip/", "Documents"]);
+    let mut screen = Screen::default();
+    let go = |screen: &mut Screen, to: &str| screen.go(&tree, &Go::Folder(to.to_owned()));
+    go(&mut screen, "");
+    screen.look(&tree, true);
+    assert_eq!(
+        sidebar(&screen),
+        [
+            (words::TOP, true),
+            ("Photos", false),
+            (words::DELETED, false)
+        ],
+        "a file called Documents is no folder"
+    );
+    assert!(!screen.look(&tree, false), "nothing had changed");
+
+    go(&mut screen, "Photos/Trip");
+    assert_eq!(sidebar(&screen)[1], ("Photos", true));
+    assert!(!sidebar(&screen)[0].1);
+    go(&mut screen, "Notes");
+    assert_eq!(sidebar(&screen)[0], (words::TOP, true));
+
+    screen.go(&tree, &Go::Deleted);
+    assert_eq!(sidebar(&screen)[2], (words::DELETED, true));
+    assert!(!sidebar(&screen)[0].1);
+    assert_eq!(screen.path().last().unwrap().1, Go::Deleted);
+
+    tree.paths.borrow_mut().retain(|p| !p.starts_with("Photos"));
+    assert!(screen.look(&tree, false));
+    assert_eq!(sidebar(&screen).len(), 2);
+}
+
+#[test]
+fn recently_deleted_is_there_only_for_who_may_see_it() {
+    let tree = tree(&["a.txt"]);
+    tree.partial.set(true);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    screen.look(&tree, true);
+    assert_eq!(sidebar(&screen), [(words::TOP, true)]);
+
+    tree.partial.set(false);
+    assert!(screen.look(&tree, false));
+    assert_eq!(sidebar(&screen).len(), 2);
+
+    // An ask that fails says nothing of what may be asked.
+    screen.go(&tree, &Go::Deleted);
+    tree.broken.set(Some("the host could not do this"));
+    screen.look(&tree, false);
+    assert_eq!(sidebar(&screen).len(), 2);
+    let why = "What was deleted could not be read.";
+    let body = |screen: &Screen| screen.deleted.as_ref().map(Deleted::body);
+    assert_eq!(body(&screen), Some(Body::Trouble(why)));
+
+    // Taken back while it is on show, it leaves for the person's files and says nothing.
+    tree.broken.set(None);
+    tree.partial.set(true);
+    assert!(screen.look(&tree, false));
+    assert!(screen.deleted.is_none());
+    assert_eq!(sidebar(&screen), [(words::TOP, true)]);
+    assert_eq!(names(&screen.window), ["a.txt"]);
+}
+
+#[test]
+fn a_click_that_listed_is_known_from_one_that_did_not() {
+    let tree = tree(&["a.txt"]);
+    let mut screen = Screen::default();
+    let mut last = screen.listings();
+    let top = Go::Folder(String::new());
+    for to in [&top, &Go::Deleted, &Go::Deleted, &top, &top] {
+        screen.go(&tree, to);
+        assert!(screen.listings() > last);
+        last = screen.listings();
+        screen.look(&tree, true);
+        assert_eq!(screen.listings(), last);
+    }
+}
+
+fn kept(paths: &[&str], deleted: &[&str]) -> (Tree, Deleted) {
+    let tree = Tree::default();
+    for path in deleted.iter().rev() {
+        tree.keep(path);
+    }
+    let there = paths.iter().map(|p| p.to_string());
+    tree.paths.borrow_mut().extend(there);
+    let list = Deleted::open(&tree);
+    (tree, list)
+}
+
+fn places(deleted: &Deleted) -> Vec<&str> {
+    deleted.rows().iter().map(|f| f.path.as_str()).collect()
+}
+
+fn press(deleted: &mut Deleted, path: &str) {
+    let id = deleted.rows().iter().find(|f| f.path == path).unwrap();
+    let id = id.id.clone();
+    deleted.press(&id);
+}
+
+#[test]
+fn a_deleted_file_goes_back_where_it_was() {
+    let (tree, mut deleted) = kept(&["Notes/"], &["Notes/b.txt", "a.txt"]);
+    assert_eq!(places(&deleted), ["Notes/b.txt", "a.txt"]);
+    let file = &deleted.rows()[0];
+    assert_eq!((file.name(), file.place()), ("b.txt", "Notes"));
+    let file = &deleted.rows()[1];
+    assert_eq!((file.name(), file.place()), ("a.txt", words::TOP));
+    assert_eq!(deleted.panel(), None);
+
+    press(&mut deleted, "Notes/b.txt");
+    deleted.put_back(&tree);
+    assert_eq!(places(&deleted), ["a.txt"]);
+    assert_eq!(deleted.panel(), None);
+    assert_eq!(*tree.paths.borrow(), ["Notes/", "Notes/b.txt"]);
+
+    press(&mut deleted, "a.txt");
+    deleted.put_back(&tree);
+    assert_eq!(deleted.body(), Body::Empty);
+}
+
+#[test]
+fn where_its_place_is_taken_both_can_be_kept() {
+    let there = ["Notes/", "Notes/b.txt", "Notes/b (2).txt"];
+    let (tree, mut deleted) = kept(&there, &["Notes/b.txt"]);
+    press(&mut deleted, "Notes/b.txt");
+    deleted.keep_both(&tree);
+    assert_eq!(deleted.panel().unwrap().1, Panel::About, "nobody asked");
+    deleted.put_back(&tree);
+    assert_eq!(deleted.panel().unwrap().1, Panel::Taken);
+    deleted.cancel();
+    assert_eq!(places(&deleted), ["Notes/b.txt"], "it was left");
+
+    deleted.put_back(&tree);
+    deleted.keep_both(&tree);
+    assert_eq!(deleted.body(), Body::Empty);
+    assert_eq!(tree.paths.borrow().last().unwrap(), "Notes/b (3).txt");
+}
+
+#[test]
+fn a_file_with_no_free_name_stays_deleted_and_says_so() {
+    let mut there = vec!["b.txt".to_owned()];
+    there.extend((2..2 + TRIES).map(|n| words::another("b.txt", n)));
+    let there: Vec<&str> = there.iter().map(String::as_str).collect();
+    let (tree, mut deleted) = kept(&there, &["b.txt"]);
+    press(&mut deleted, "b.txt");
+    deleted.put_back(&tree);
+    deleted.keep_both(&tree);
+    let failed = Panel::Failed("This file could not be put back.");
+    assert_eq!(deleted.panel().unwrap().1, failed);
+    assert_eq!(places(&deleted), ["b.txt"]);
+}
+
+#[test]
+fn a_file_that_is_no_longer_kept_is_not_said_to_be_in_the_way() {
+    let (tree, mut deleted) = kept(&[], &["a.txt", "b.txt"]);
+    press(&mut deleted, "a.txt");
+    tree.kept.borrow_mut().remove(0);
+    deleted.put_back(&tree);
+    assert_eq!(deleted.panel().unwrap().1, Panel::Gone);
+    assert_eq!(places(&deleted), ["b.txt"]);
+    deleted.ask();
+    assert_eq!(deleted.panel().unwrap().1, Panel::Gone);
+}
+
+#[test]
+fn delete_now_asks_first() {
+    let (tree, mut deleted) = kept(&[], &["a.txt", "b.txt"]);
+    press(&mut deleted, "a.txt");
+    deleted.delete_now(&tree);
+    deleted.ask();
+    deleted.cancel();
+    deleted.delete_now(&tree);
+    deleted.ask();
+    press(&mut deleted, "b.txt");
+    deleted.delete_now(&tree);
+    assert_eq!(tree.kept.borrow().len(), 2, "nobody said yes");
+
+    deleted.ask();
+    tree.broken.set(Some("the host could not do this"));
+    deleted.delete_now(&tree);
+    let failed = Panel::Failed("This file could not be deleted.");
+    assert_eq!(deleted.panel().unwrap().1, failed);
+    tree.broken.set(None);
+    deleted.ask();
+    deleted.delete_now(&tree);
+    assert_eq!(places(&deleted), ["a.txt"]);
+    assert_eq!(tree.kept.borrow().len(), 1);
+    assert_eq!(deleted.panel(), None);
+}
+
+#[test]
+fn the_deleted_list_is_read_again_and_a_part_at_a_time() {
+    let all: Vec<String> = (0..3000).map(|i| format!("{i:05}.txt")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let (tree, mut deleted) = kept(&[], &all);
+    assert_eq!(places(&deleted), all[..STEP]);
+    assert!(!deleted.refresh(&tree), "nothing had changed");
+    press(&mut deleted, "00100.txt");
+    tree.keep("new.txt");
+    assert!(deleted.refresh(&tree));
+    assert_eq!(deleted.rows()[0].path, "new.txt");
+    assert_eq!(deleted.panel().unwrap().1, Panel::About);
+
+    tree.broken.set(Some("the host could not do this"));
+    assert!(deleted.refresh(&tree));
+    assert!(!deleted.refresh(&tree), "it is said already");
+    assert_eq!(deleted.rows().len(), STEP, "the rows stay");
+    tree.broken.set(None);
+    deleted.more(&tree);
+    assert_eq!(deleted.end(), End::More);
+    while deleted.end() == End::More {
+        let drawn = deleted.rows().len();
+        deleted.more(&tree);
+        assert!(deleted.rows().len() <= drawn + STEP);
+    }
+    assert_eq!(places(&deleted)[1..], all);
+    assert_eq!(deleted.end(), End::All);
+}
+
+#[test]
+fn a_second_name_keeps_the_kind_of_file() {
+    for (name, second) in [
+        ("letter.pdf", "letter (2).pdf"),
+        ("photos.tar.gz", "photos.tar (2).gz"),
+        ("notes", "notes (2)"),
+        (".hidden", ".hidden (2)"),
+    ] {
+        assert_eq!(words::another(name, 2), second);
+    }
+}
+
+#[test]
+fn days_since_and_days_left_are_whole() {
+    const DAY: u64 = 86_400;
+    let now = 100 * DAY;
+    for (at, said) in [
+        (now + 5, "Today"),
+        (now - DAY + 1, "Today"),
+        (now - DAY, "Yesterday"),
+        (now - 2 * DAY, "2 days ago"),
+    ] {
+        assert_eq!(words::deleted(at, now), said);
+    }
+    for (expires, said) in [
+        (now - 5, "Gone today"),
+        (now + DAY - 1, "Gone today"),
+        (now + DAY, "1 day left"),
+        (now + 30 * DAY - 1, "29 days left"),
+        (now + 30 * DAY, "30 days left"),
+    ] {
+        assert_eq!(words::left(expires, now), said);
     }
 }

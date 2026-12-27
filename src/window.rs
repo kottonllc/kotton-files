@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use crate::deleted::Kept;
 use crate::words;
 
 /// The most entries asked of the store at once, which is the most it gives.
@@ -16,7 +17,19 @@ pub trait Store {
     /// The first [`PAGE`] entries of a folder, or those after one, in the order of the bytes
     /// of their names. Fewer are the last.
     fn list(&self, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
+    /// Whether there is a folder there.
+    fn is_folder(&self, path: &str) -> bool;
     fn delete(&self, file: &str) -> Result<(), String>;
+    /// Delete a folder and everything in it.
+    fn delete_folder(&self, folder: &str) -> Result<(), String>;
+    /// At most `limit` of the files that were deleted and are still kept, newest first, or of
+    /// those after one, by its id. Fewer are the last.
+    fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String>;
+    /// Put a deleted file back in the folder it was in, under its own name or another, and say
+    /// whether it is. It is not where that place is taken, or where it is no longer kept.
+    fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String>;
+    /// Delete a deleted file for good.
+    fn delete_now(&self, id: &str) -> Result<(), String>;
 }
 
 /// One file or folder.
@@ -37,7 +50,8 @@ impl Entry {
     }
 }
 
-/// What the strip under the list says of the selected file.
+/// What the panel under the list says of the selected file, or of the open folder once it was
+/// asked whether to delete it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Strip {
     /// Its name and size, and `Delete`.
@@ -93,7 +107,7 @@ pub struct Window {
     stale: bool,
     /// How many times the store was asked to list.
     listings: u64,
-    /// The selected file.
+    /// The selected file, or the open folder while the panel is about that.
     chosen: Option<Rc<Entry>>,
     strip: Strip,
 }
@@ -215,7 +229,7 @@ impl Window {
             .map_or(0, |at| at + 1)
             .max(self.drawn)
             .max(STEP);
-        if let Some(chosen) = &mut self.chosen {
+        if let Some(chosen) = self.chosen.as_mut().filter(|chosen| !chosen.is_dir) {
             match self
                 .entries
                 .iter()
@@ -252,9 +266,24 @@ impl Window {
         }
     }
 
+    /// Ask whether to delete the open folder. The top of the tree is not asked about.
+    pub fn ask_folder(&mut self) {
+        if self.folder.is_empty() {
+            return;
+        }
+        self.chosen = Some(Rc::new(Entry {
+            path: self.folder.clone(),
+            is_dir: true,
+            size: 0,
+            modified: None,
+        }));
+        self.strip = Strip::Asking;
+    }
+
     /// Answer that with no.
     pub fn keep(&mut self) {
         self.strip = Strip::About;
+        self.chosen = self.chosen.take().filter(|chosen| !chosen.is_dir);
     }
 
     /// Answer it with yes. Nothing is deleted that was not asked about.
@@ -265,6 +294,19 @@ impl Window {
         let Some(file) = self.chosen.clone() else {
             return;
         };
+        if file.is_dir {
+            match store.delete_folder(&file.path) {
+                Err(answer) if !words::gone(&answer) => {
+                    self.strip = Strip::Kept(words::not_deleted(&answer, true));
+                }
+                // It is no longer there, so what is shown is the folder it was in.
+                _ => {
+                    let above = file.path.rsplit_once('/').map_or("", |(above, _)| above);
+                    self.open(store, above);
+                }
+            }
+            return;
+        }
         match store.delete(&file.path) {
             Ok(()) => {
                 self.entries.retain(|e| e.path != file.path);
@@ -275,7 +317,7 @@ impl Window {
                 self.entries.retain(|e| e.path != file.path);
                 self.strip = Strip::Gone;
             }
-            Err(answer) => self.strip = Strip::Kept(words::not_deleted(&answer)),
+            Err(answer) => self.strip = Strip::Kept(words::not_deleted(&answer, false)),
         }
     }
 
@@ -318,7 +360,7 @@ impl Window {
         }
     }
 
-    /// The selected file, and what the strip says of it. With none there is no strip.
+    /// What the panel is about, and what it says. With nothing selected there is no panel.
     pub fn strip(&self) -> Option<(&Entry, Strip)> {
         Some((self.chosen.as_deref()?, self.strip))
     }

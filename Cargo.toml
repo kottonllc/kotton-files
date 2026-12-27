@@ -11,8 +11,7 @@ name = "app"
 # `cdylib` is what emits the component.
 crate-type = ["cdylib"]
 
-# Only the component needs the kit. The tests are this machine's own.
-[target.'cfg(target_family = "wasm")'.dependencies]
+[dependencies]
 kotton-sdk = { git = "https://github.com/kottonllc/kotton-sdk", rev = "60195d2d3883b252b98d52354bdc5ac289549dfb", features = ["dioxus"] }
 
 [lints.rust]

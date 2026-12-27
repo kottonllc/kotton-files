@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The whole window: the sidebar, and beside it a folder or Recently deleted.
+
+use crate::deleted::Deleted;
+use crate::window::{Store, Window};
+use crate::words;
+
+/// Somewhere a click can lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Go {
+    /// A folder, by its path. The top of the tree is the empty path.
+    Folder(String),
+    Deleted,
+}
+
+/// The folders at the top of the tree that have a row in the sidebar while they are there.
+pub const PLACES: [&str; 2] = ["Documents", "Photos"];
+
+#[derive(Debug, Default)]
+pub struct Screen {
+    pub window: Window,
+    /// Recently deleted, while it is what the window shows.
+    pub deleted: Option<Deleted>,
+    /// Which of [`PLACES`] are there.
+    places: [bool; PLACES.len()],
+    /// Whether this app may see what was deleted.
+    sees_deleted: bool,
+    /// What the listings of each Recently deleted that was left add up to.
+    left: u64,
+}
+
+impl Screen {
+    pub fn go(&mut self, store: &impl Store, to: &Go) {
+        self.left += self.deleted.take().map_or(0, |deleted| deleted.listings());
+        match to {
+            Go::Folder(folder) => self.window.open(store, folder),
+            Go::Deleted => self.deleted = Some(Deleted::open(store)),
+        }
+    }
+
+    /// How many times the store was asked to list what the window shows.
+    pub fn listings(&self) -> u64 {
+        let shown = self.deleted.as_ref().map_or(0, Deleted::listings);
+        self.window.listings() + self.left + shown
+    }
+
+    /// Read again what the window shows, unless it was `just_read`, and what the sidebar does.
+    /// Says whether any of it changed.
+    pub fn look(&mut self, store: &impl Store, just_read: bool) -> bool {
+        let places = PLACES.map(|place| store.is_folder(place));
+        let sees_deleted = match store.deleted(None, 1) {
+            Ok(_) => true,
+            Err(answer) if words::refused(&answer) => false,
+            // That it could not be asked now says nothing of whether it may be.
+            Err(_) => self.sees_deleted,
+        };
+        let mut changed = (places, sees_deleted) != (self.places, self.sees_deleted);
+        self.places = places;
+        self.sees_deleted = sees_deleted;
+        if self.deleted.is_some() && !sees_deleted {
+            self.go(store, &Go::Folder(String::new()));
+            return true;
+        }
+        if !just_read {
+            changed |= match &mut self.deleted {
+                Some(deleted) => deleted.refresh(store),
+                None => self.window.refresh(store),
+            };
+        }
+        changed
+    }
+
+    /// The rows of the sidebar: what each is called, where it leads, and whether the window is
+    /// there. A folder with no row of its own is somewhere in the person's files.
+    pub fn sidebar(&self) -> Vec<(&'static str, Go, bool)> {
+        let inside = self.window.folder().split('/').next().unwrap_or_default();
+        let here = |place: &str| self.deleted.is_none() && inside == place;
+        let mut rows: Vec<_> = PLACES
+            .into_iter()
+            .zip(self.places)
+            .filter(|(_, is_there)| *is_there)
+            .map(|(place, _)| (place, Go::Folder(place.to_owned()), here(place)))
+            .collect();
+        let elsewhere = self.deleted.is_none() && !rows.iter().any(|(.., here)| *here);
+        rows.insert(0, (words::TOP, Go::Folder(String::new()), elsewhere));
+        if self.sees_deleted {
+            rows.push((words::DELETED, Go::Deleted, self.deleted.is_some()));
+        }
+        rows
+    }
+
+    /// Each step on the way to what the window shows, the top first.
+    pub fn path(&self) -> Vec<(String, Go)> {
+        if self.deleted.is_some() {
+            return vec![
+                (words::TOP.to_owned(), Go::Folder(String::new())),
+                (words::DELETED.to_owned(), Go::Deleted),
+            ];
+        }
+        let steps = self.window.path().into_iter();
+        steps.map(|(name, to)| (name, Go::Folder(to))).collect()
+    }
+}
