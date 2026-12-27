@@ -6,10 +6,6 @@ use kotton_sdk::look;
 
 use crate::tokens;
 
-// The end of a path says the most, so a place too long for its column loses its start. A margin
-// takes the room that is left over, which keeps a short one at the left, and is nothing once there
-// is none.
-
 /// Files' own rules, which follow the kit's.
 pub fn css() -> String {
     // Beside the sidebar a list is narrower than its window by that much.
@@ -51,8 +47,7 @@ overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .size{width:var(--size-width)}
 .when{width:var(--when-width)}
 .ago,.left{width:var(--days-width)}
-.place{flex:1;min-width:0;display:flex;justify-content:flex-end;overflow:hidden;white-space:pre}
-.place div{flex-shrink:0;margin-right:auto}
+.place{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:pre}
 .deleted .name{flex-grow:2}
 .more{justify-content:center;color:var(--accent);font-weight:var(--weight-strong)}
 .cut{display:flex;align-items:center;justify-content:center;gap:var(--gap-wide);\

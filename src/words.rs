@@ -12,6 +12,19 @@ pub const NOTHING_DELETED: &str = "Nothing deleted. Files you delete are kept he
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
 
+/// The most characters of a deleted file's folder that are shown before the folders above it
+/// are left out: about what the column holds in a window of the size Files opens at.
+pub const PLACE_MAX: usize = 14;
+
+/// Where a deleted file was, as its row says it. A path too long is cut between folders, not
+/// through a letter: only the last is kept, whole. A row with no room for that cuts its end off.
+pub fn short_place(place: &str) -> String {
+    match place.rsplit_once('/') {
+        Some((_, last)) if place.chars().count() > PLACE_MAX => format!("…/{last}"),
+        _ => place.to_owned(),
+    }
+}
+
 /// What is asked before a file or a folder is deleted, and what comes of it. What is kept of a
 /// folder is the files that were in it.
 pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
@@ -33,7 +46,7 @@ pub fn delete_now(name: &str) -> (String, &'static str) {
     (
         format!("Delete “{name}” for good?"),
         "This can’t be undone. It is removed from this device now, and from your other devices \
-         when they next sync.",
+         when they next sync. If you use a host, it keeps its sealed copy for now.",
     )
 }
 

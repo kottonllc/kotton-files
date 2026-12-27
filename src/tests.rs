@@ -660,6 +660,25 @@ fn the_question_says_where_a_deleted_file_goes() {
     let (asked, said) = words::delete_now("a.txt");
     assert_eq!(asked, "Delete “a.txt” for good?");
     assert!(said.contains("can’t be undone") && said.contains("when they next sync"));
+    assert!(said.ends_with(" If you use a host, it keeps its sealed copy for now."));
+}
+
+#[test]
+fn a_long_place_keeps_its_last_folder_whole() {
+    for (place, said) in [
+        (words::TOP, words::TOP),
+        ("Documents", "Documents"),
+        ("Photos/2026", "Photos/2026"),
+        ("Photos/Trip to the sea", "…/Trip to the sea"),
+        ("Documents/Taxes", "…/Taxes"),
+        // One folder has nothing above it to leave out.
+        ("Receipts from the spring", "Receipts from the spring"),
+        // The limit is of characters, not bytes.
+        ("Été/Forêt ébène", "…/Forêt ébène"),
+        ("Été/Forêt noir", "Été/Forêt noir"),
+    ] {
+        assert_eq!(words::short_place(place), said, "{place}");
+    }
 }
 
 #[test]
