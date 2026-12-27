@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What Recently deleted shows, and what each click does to it.
+//! What Trash shows, and what each click does to it.
 
 use std::rc::Rc;
 

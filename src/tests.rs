@@ -650,13 +650,10 @@ fn the_sheet_names_only_what_the_tokens_define() {
 fn the_question_says_where_a_deleted_file_goes() {
     let (asked, said) = words::delete("a.txt", false);
     assert_eq!(asked, "Delete “a.txt”?");
-    assert_eq!(
-        said,
-        "It moves to Recently deleted and is kept for 30 days."
-    );
+    assert_eq!(said, "It moves to Trash and is kept for 30 days.");
     let (asked, said) = words::delete("Trip", true);
     assert_eq!(asked, "Delete “Trip” and everything in it?");
-    assert!(said.contains("Recently deleted") && said.contains("30 days"));
+    assert!(said.contains("Trash") && said.contains("30 days"));
     let (asked, said) = words::delete_now("a.txt");
     assert_eq!(asked, "Delete “a.txt” for good?");
     assert!(said.contains("can’t be undone") && said.contains("when they next sync"));

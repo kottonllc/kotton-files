@@ -7,8 +7,8 @@ use crate::deleted::Kept;
 pub const TOP: &str = "Your files";
 pub const EMPTY: &str = "Nothing here yet.";
 /// What the screen of deleted files is called.
-pub const DELETED: &str = "Recently deleted";
-pub const NOTHING_DELETED: &str = "Nothing deleted. Files you delete are kept here for 30 days.";
+pub const DELETED: &str = "Trash";
+pub const NOTHING_DELETED: &str = "Trash is empty. Files you delete are kept here for 30 days.";
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
 
@@ -41,12 +41,12 @@ pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
     if is_dir {
         (
             format!("Delete “{name}” and everything in it?"),
-            "Its files move to Recently deleted and are kept for 30 days.",
+            "Its files move to Trash and are kept for 30 days.",
         )
     } else {
         (
             format!("Delete “{name}”?"),
-            "It moves to Recently deleted and is kept for 30 days.",
+            "It moves to Trash and is kept for 30 days.",
         )
     }
 }
