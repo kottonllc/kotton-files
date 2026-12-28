@@ -23,8 +23,6 @@ pub struct Facts {
     pub kept_by: KeeperKind,
     /// The keeper's name, where one was given.
     pub keeper: Option<String>,
-    /// How many places hold all of it.
-    pub copies: u32,
 }
 
 impl Facts {
@@ -40,7 +38,6 @@ impl From<DriveFacts> for Facts {
             name: told.name,
             kept_by: told.kept_by,
             keeper: told.keeper,
-            copies: told.copies,
         }
     }
 }

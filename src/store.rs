@@ -74,10 +74,6 @@ impl Store for Tree {
         })
     }
 
-    fn facts(&self, dir: Dir) -> Option<Facts> {
-        with(dir, facts).flatten()
-    }
-
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
         let page = ask(dir, |root| root.list_entries(folder, after, fs::LIST_MAX));
         let page =

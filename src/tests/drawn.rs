@@ -340,35 +340,37 @@ fn the_sidebar_is_drawn_with_one_drive_and_with_three() {
 }
 
 #[test]
-fn the_heading_is_drawn_with_a_dot_for_a_drive_kept_here() {
+fn the_heading_says_the_drives_name_and_nothing_else() {
     HELD.set(3);
-    for (n, keeps, copies, is_lit) in [
-        (1, "Desk PC, this computer", "1 copy", true),
-        (2, "Attic keeps it", "2 copies", false),
-    ] {
-        let sheet = window(Go::Drive(Dir(n)));
-        let drawn = sheet.drawn();
-        assert!(drawn.contains(keeps) && drawn.contains(copies), "{keeps}");
-        assert_eq!(drawn.contains("\"dot\""), is_lit, "{keeps}");
+    for (n, name) in [(1, "Home"), (2, "Household")] {
+        let drawn = window(Go::Drive(Dir(n))).drawn();
+        // Its row says it, and the heading.
+        assert_eq!(drawn.matches(&format!("\"{name}\"")).count(), 2, "{name}");
+        // Who keeps a drive is on the rows of the three alone.
+        assert_eq!(drawn.matches("\"Only on this computer\"").count(), 2);
+        // One of these is what the row says when the pointer rests on it.
+        assert_eq!(drawn.matches("Attic").count(), 2);
+        for other in ["keeps it", "1 copy", "2 copies", "\"dot\"", "Desk PC"] {
+            assert!(!drawn.contains(other), "{other}");
+        }
     }
     HELD.set(1);
 }
 
 #[test]
-fn a_click_on_a_drive_reads_what_it_is_and_its_top_and_no_more() {
+fn a_click_on_a_drive_reads_its_top_and_no_more() {
     HELD.set(3);
     let sheet = window(Go::Folder(String::new()));
     let hears = sheet.hearing("click");
     let mut read = Vec::new();
     for id in hears {
-        let (asked, drawn) = after(&sheet, dom("click", id));
+        let (asked, _) = after(&sheet, dom("click", id));
         if state(|s| s.window.dir()) == Dir(2) {
-            assert!(drawn.contains("Attic keeps it"));
             read = asked;
             break;
         }
     }
-    assert_eq!(read, ["facts", "list"]);
+    assert_eq!(read, ["list"]);
     HELD.set(1);
 }
 

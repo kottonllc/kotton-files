@@ -16,7 +16,7 @@ use kotton_sdk::state::register_rerender;
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
 use crate::outside::At;
-use crate::screen::{Foot, Go, Heading, Question, Screen, Side, Up};
+use crate::screen::{Foot, Go, Question, Screen, Side, Up};
 use crate::store::{now, Tree};
 use crate::tokens;
 use crate::window::{Body, End, Entry};
@@ -199,32 +199,19 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
     let last = path.len() - 1;
     rsx! {
         div { class: "bar",
-            div { class: "heading",
-                div { class: "path", role: "navigation", "aria-label": "Path",
-                    for (i , (name , to)) in path.into_iter().enumerate() {
-                        div { key: "{i}", class: "step",
-                            if i > 0 {
-                                Icon { shape: Shape::Arrow }
-                            }
-                            div {
-                                class: if i == last { "crumb here" } else { "crumb" },
-                                role: "button",
-                                tabindex: "0",
-                                onclick: move |_| update(|s| s.go(&Tree, &to)),
-                                "{name}"
-                            }
+            div { class: "path", role: "navigation", "aria-label": "Path",
+                for (i , (name , to)) in path.into_iter().enumerate() {
+                    div { key: "{i}", class: "step",
+                        if i > 0 {
+                            Icon { shape: Shape::Arrow }
                         }
-                    }
-                }
-                if let Some(Heading { keeps, copies, lit }) = state(|s| s.heading()) {
-                    div { class: "facts",
-                        div { class: "keeps",
-                            if lit {
-                                div { class: "dot" }
-                            }
-                            div { "{keeps}" }
+                        div {
+                            class: if i == last { "crumb here" } else { "crumb" },
+                            role: "button",
+                            tabindex: "0",
+                            onclick: move |_| update(|s| s.go(&Tree, &to)),
+                            "{name}"
                         }
-                        div { "{copies}" }
                     }
                 }
             }

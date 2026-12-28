@@ -15,10 +15,9 @@ store: its tests run against a stand-in for one.
   computer`, or `Kept by` its keeper. A window at most 560 pixels wide has the sidebar along its
   top, with the names alone. With no drive there is Trash alone, and the window says `No drives
   yet.`
-- A click on a drive opens its top folder. Above the list is its name, who keeps it and how many
-  copies there are, with a dot where this computer keeps it. Kotton is asked that each time the
-  drive is opened. Where Kotton cannot say what a drive is, its row has the name `Drive`, and its
-  place in the order where there are more of those, and nothing is said of it.
+- A click on a drive opens its top folder, and its name is above the list. Where Kotton cannot say
+  what a drive is, its row has the name `Drive`, and its place in the order where there are more of
+  those, and nothing is said of it.
 - Everything is done in the drive it is shown in. When Kotton says that the drives changed, and when
   the window gains focus, Files asks which there are and what each is. The open drive stays open,
   also under a new name, and where it is gone the first is shown. Files keeps the directory of each
@@ -91,14 +90,14 @@ store: its tests run against a stand-in for one.
   drawn, and a press of `Show more` can add more than 200 rows.
 - A folder that cannot be read says so, with a way to try again.
 - To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
-  reads only what it changes: to open a folder lists that, to open a drive asks what it is and lists
-  its top, to open Trash lists what was deleted in each drive, and to delete a file or put one
-  back takes its row away and lists nothing. When Kotton says that a transfer or a file open
-  externally changed, Files reads how that stands, and the list on show if an import is over, a save
-  came back or a file was closed. Kotton says that of an open file only to the start of Files that
-  asked for it, so while one from before is open, or a delete waits, each click asks how the open
-  files stand. Kotton draws nothing of an answer to a click until Files has given all of it, so a
-  folder that is slow to list shows nothing while it is read.
+  reads only what it changes: to open a folder lists that, to open a drive lists its top, to open
+  Trash lists what was deleted in each drive, and to delete a file or put one back takes its row
+  away and lists nothing. When Kotton says that a transfer or a file open externally changed, Files
+  reads how that stands, and the list on show if an import is over, a save came back or a file was
+  closed. Kotton says that of an open file only to the start of Files that asked for it, so while
+  one from before is open, or a delete waits, each click asks how the open files stand. Kotton draws
+  nothing of an answer to a click until Files has given all of it, so a folder that is slow to list
+  shows nothing while it is read.
 - A file that another device adds or deletes is listed or gone when its folder is next read: when
   the person goes to it, also by its own name in the path, on those words from Kotton, and when the
   window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and

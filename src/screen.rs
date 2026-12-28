@@ -42,8 +42,7 @@ enum Over {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Up {
     /// The menu of a row, by its path or its deleted file's [`row`](crate::deleted::Kept::row),
-    /// and how far down the window the
-    /// pointer was, in logical pixels.
+    /// and how far down the window the pointer was, in logical pixels.
     Menu(String, f64),
     /// The list of the files open in another program.
     Open,
@@ -78,15 +77,6 @@ pub struct Side {
     pub to: Go,
     /// Whether the window is there.
     pub here: bool,
-}
-
-/// What is said of the open drive under its name.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Heading {
-    pub keeps: String,
-    pub copies: String,
-    /// Whether this device keeps it, which lights the dot.
-    pub lit: bool,
 }
 
 impl Foot {
@@ -137,12 +127,7 @@ impl Screen {
     fn show(&mut self, store: &impl Store, to: &Go) {
         self.left += self.deleted.take().map_or(0, |deleted| deleted.listings());
         match to {
-            Go::Drive(dir) => {
-                if let Some(drive) = self.drives.iter_mut().find(|drive| drive.dir == *dir) {
-                    drive.facts = store.facts(*dir);
-                }
-                self.window.open_drive(store, *dir);
-            }
+            Go::Drive(dir) => self.window.open_drive(store, *dir),
             Go::Folder(folder) => self.window.open(store, folder),
             Go::Deleted => self.deleted = Some(Deleted::open(store, self.dirs())),
         }
@@ -728,7 +713,8 @@ impl Screen {
             self.show(store, &Go::Folder(String::new()));
             return true;
         }
-        if (news || !just_read) && !self.drives.is_empty() {
+        let has_list = self.deleted.is_some() || !self.drives.is_empty();
+        if (news || !just_read) && has_list {
             changed |= self.read_again(store);
         }
         self.take_down();
@@ -780,18 +766,6 @@ impl Screen {
     /// What the drive of a file is called, where there is more than one drive.
     pub fn name_among(&self, dir: Dir) -> Option<String> {
         (self.drives.len() > 1).then(|| self.name(dir))
-    }
-
-    /// What is said of the open drive under its name, where Kotton can say it.
-    pub fn heading(&self) -> Option<Heading> {
-        let open = self.shown()?;
-        let drive = self.drives.iter().find(|drive| drive.dir == open)?;
-        let facts = drive.facts.as_ref()?;
-        Some(Heading {
-            keeps: words::keeps(facts),
-            copies: words::copies(facts.copies),
-            lit: facts.is_here(),
-        })
     }
 
     /// Trash, or each step on the way to the open folder, its drive first.

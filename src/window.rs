@@ -6,7 +6,7 @@ use std::rc::Rc;
 use kotton_sdk::fs::Transfer;
 
 use crate::deleted::Kept;
-use crate::drives::{Dir, Drive, Facts};
+use crate::drives::{Dir, Drive};
 use crate::outside::{At, Standing};
 use crate::words;
 
@@ -22,8 +22,6 @@ pub trait Store {
     /// The drives, in the order Kotton gives them. One that was there when this was last asked has
     /// the [`Dir`] it had.
     fn drives(&self) -> Vec<Drive>;
-    /// What a drive is now, where Kotton can say.
-    fn facts(&self, dir: Dir) -> Option<Facts>;
     /// The first [`PAGE`] entries of a folder, or those after one, in the order of the bytes
     /// of their names. Fewer are the last.
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;

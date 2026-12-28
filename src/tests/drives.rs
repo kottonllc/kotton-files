@@ -40,19 +40,18 @@ fn names_in(screen: &Screen) -> Vec<String> {
     rows.map(|side| side.name).collect()
 }
 
-fn facts(kept_by: KeeperKind, keeper: Option<&str>, copies: u32) -> Facts {
+fn facts(kept_by: KeeperKind, keeper: Option<&str>) -> Facts {
     Facts {
         name: "Household".to_owned(),
         kept_by,
         keeper: keeper.map(str::to_owned),
-        copies,
     }
 }
 
 #[test]
 fn the_sidebar_is_the_drives_in_the_order_given() {
     let tree = two(&["Documents/"], &[]);
-    let attic = facts(KeeperKind::OwnComputer, Some("Attic"), 2);
+    let attic = facts(KeeperKind::OwnComputer, Some("Attic"));
     tree.drives
         .borrow_mut()
         .insert(0, drive(THIRD, Some(attic)));
@@ -86,7 +85,6 @@ fn a_drive_with_no_facts_is_a_row_with_no_readouts() {
     let screen = started(&tree);
     let side = &screen.sidebar()[0];
     assert_eq!((side.name.as_str(), &side.says), ("Drive", &None));
-    assert_eq!(screen.heading(), None);
     assert_eq!(names(&screen.window), ["a.txt"], "its files are reached");
 }
 
@@ -106,59 +104,22 @@ fn two_such_rows_do_not_read_alike() {
 }
 
 #[test]
-fn the_heading_says_keeper_and_copies_as_told() {
+fn a_row_says_who_keeps_the_drive_as_told() {
     use KeeperKind::{Host, OwnComputer, ThisDevice};
     let tree = tree(&[]);
     let mut screen = started(&tree);
-    for (told, row, keeps, copies) in [
-        (
-            facts(ThisDevice, Some("Desk PC"), 1),
-            "Only on this computer",
-            "Desk PC, this computer",
-            "1 copy",
-        ),
-        (
-            facts(OwnComputer, Some("Attic"), 2),
-            "Kept by Attic",
-            "Attic keeps it",
-            "2 copies",
-        ),
-        (
-            facts(Host, Some("Harbour"), 3),
-            "Kept by Harbour",
-            "Harbour keeps it",
-            "3 copies",
-        ),
-        (
-            facts(ThisDevice, None, 1),
-            "Only on this computer",
-            "This computer",
-            "1 copy",
-        ),
-        (
-            facts(OwnComputer, None, 2),
-            "Kept by your computer",
-            "Your computer keeps it",
-            "2 copies",
-        ),
-        (
-            facts(Host, None, 1),
-            "Kept by a host",
-            "A host keeps it",
-            "1 copy",
-        ),
+    for (kept_by, keeper, says) in [
+        (ThisDevice, Some("Desk PC"), "Only on this computer"),
+        (OwnComputer, Some("Attic"), "Kept by Attic"),
+        (Host, Some("Harbour"), "Kept by Harbour"),
+        (ThisDevice, None, "Only on this computer"),
+        (OwnComputer, None, "Kept by your computer"),
+        (Host, None, "Kept by a host"),
     ] {
-        let lit = told.kept_by == ThisDevice;
-        tree.drives.borrow_mut()[0].facts = Some(told);
-        // It is asked each time the drive is shown.
-        screen.go(&tree, &Go::Drive(FIRST));
-        let heading = screen.heading().unwrap();
-        assert_eq!((heading.keeps.as_str(), heading.lit), (keeps, lit));
-        assert_eq!(heading.copies, copies);
-        assert_eq!(screen.sidebar()[0].says.as_deref(), Some(row));
+        tree.drives.borrow_mut()[0].facts = Some(facts(kept_by, keeper));
+        screen.look(&tree, false);
+        assert_eq!(screen.sidebar()[0].says.as_deref(), Some(says));
     }
-    screen.go(&tree, &Go::Deleted);
-    assert_eq!(screen.heading(), None, "Trash is of every drive");
 }
 
 #[test]
@@ -166,7 +127,7 @@ fn a_listing_is_asked_of_the_open_drive_alone() {
     let tree = two(&["Notes/", A], &["Notes/", B]);
     let mut screen = started(&tree);
     let asked = of(&tree, || screen.go(&tree, &Go::Drive(SECOND)));
-    assert_eq!(asked, [("facts", SECOND), ("list", SECOND)]);
+    assert_eq!(asked, [("list", SECOND)]);
     let asked = of(&tree, || screen.press(&tree, "Notes"));
     assert_eq!(asked, [("list", SECOND)]);
     assert_eq!(names(&screen.window), ["b.txt"]);
@@ -521,19 +482,14 @@ fn a_renamed_drive_stays_open_under_its_new_name() {
 fn a_drive_held_is_found_again_by_what_it_is_called_now_and_its_keeper() {
     let here = super::here;
     let away = |name: &str| {
-        let attic = facts(KeeperKind::OwnComputer, Some("Attic"), 2);
+        let attic = facts(KeeperKind::OwnComputer, Some("Attic"));
         Some(Facts {
             name: name.to_owned(),
             ..attic
         })
     };
     let held = [here("Home"), away("Desk"), here("Desk")];
-    // A pass since then changes how many copies there are, and not which drive it is.
-    let more = |mut facts: Option<Facts>| {
-        facts.as_mut().unwrap().copies += 1;
-        facts
-    };
-    let read = [here("Desk"), here("New"), more(away("Desk")), here("Home")];
+    let read = [here("Desk"), here("New"), away("Desk"), here("Home")];
     assert_eq!(same(&held, &read), [Some(2), None, Some(1), Some(0)]);
     // No directory is taken for two.
     let twice = [here("Home"), here("Home")];
@@ -568,6 +524,15 @@ fn the_open_drive_gone_shows_the_first() {
     assert!(screen.look(&tree, false));
     assert!(screen.deleted.is_some());
     assert_eq!(screen.window.dir(), FIRST);
+}
+
+#[test]
+fn trash_on_show_is_empty_once_every_drive_is_gone() {
+    let (tree, mut screen) = one_id_in_two();
+    tree.drives.borrow_mut().clear();
+    assert!(screen.look(&tree, false));
+    let body = screen.deleted.as_ref().map(Deleted::body);
+    assert_eq!(body, Some(Body::Empty));
 }
 
 #[test]
@@ -613,19 +578,17 @@ fn no_drive_says_so_and_offers_trash_alone() {
 fn the_window_brought_to_the_front_asks_what_each_drive_is_again() {
     let tree = two(&["a.txt"], &[]);
     let mut screen = started(&tree);
-    let copies = |screen: &Screen| screen.heading().unwrap().copies;
-    assert_eq!(copies(&screen), "1 copy");
-    // A pass that nobody asked for tells no app.
-    if let Some(facts) = &mut tree.drives.borrow_mut()[0].facts {
-        facts.copies = 2;
-    }
+    let says = |screen: &Screen| screen.sidebar()[0].says.clone().unwrap();
+    assert_eq!(says(&screen), "Only on this computer");
+    // Kotton has not told Files of this.
+    tree.drives.borrow_mut()[0].facts = Some(facts(KeeperKind::OwnComputer, Some("Attic")));
     tree.of.take();
     let made = calls(&tree, || assert!(screen.look(&tree, false)));
     let asked = [
         "drives", "transfer", "outside", "outside", "deleted", "list",
     ];
     assert_eq!(made, asked);
-    assert_eq!(copies(&screen), "2 copies");
+    assert_eq!(says(&screen), "Kept by Attic");
 }
 
 #[test]

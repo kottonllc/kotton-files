@@ -122,7 +122,6 @@ fn here(name: &str) -> Option<Facts> {
         name: name.to_owned(),
         kept_by: KeeperKind::ThisDevice,
         keeper: Some("Desk PC".to_owned()),
-        copies: 1,
     })
 }
 
@@ -156,13 +155,6 @@ impl Store for Tree {
     fn drives(&self) -> Vec<Drive> {
         self.calls.borrow_mut().push("drives");
         self.drives.borrow().clone()
-    }
-
-    fn facts(&self, dir: Dir) -> Option<Facts> {
-        self.on("facts", dir);
-        let drives = self.drives.borrow();
-        let drive = drives.iter().find(|drive| drive.dir == dir)?;
-        drive.facts.clone()
     }
 
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {

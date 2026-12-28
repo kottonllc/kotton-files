@@ -56,7 +56,6 @@ fn drive(n: u32) -> Drive {
                 KeeperKind::OwnComputer
             },
             keeper: Some(keeper.to_owned()),
-            copies: if is_here { 1 } else { 2 },
         }),
     }
 }
@@ -65,11 +64,6 @@ impl Store for Tree {
     fn drives(&self) -> Vec<Drive> {
         note("drives");
         (1..=HELD.get()).map(drive).collect()
-    }
-
-    fn facts(&self, dir: Dir) -> Option<Facts> {
-        note("facts");
-        drive(dir.0).facts
     }
 
     fn list(&self, _: Dir, _: &str, _: Option<&str>) -> Result<Vec<Entry>, String> {

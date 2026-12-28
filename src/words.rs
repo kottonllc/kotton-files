@@ -26,26 +26,6 @@ pub fn kept_by(drive: &Facts) -> String {
     }
 }
 
-/// Who keeps the open drive, as its heading says it.
-pub fn keeps(drive: &Facts) -> String {
-    match (drive.kept_by, &drive.keeper) {
-        (KeeperKind::ThisDevice, Some(keeper)) => format!("{keeper}, this computer"),
-        (KeeperKind::ThisDevice, None) => "This computer".to_owned(),
-        (_, Some(keeper)) => format!("{keeper} keeps it"),
-        (KeeperKind::OwnComputer, None) => "Your computer keeps it".to_owned(),
-        (KeeperKind::Host, None) => "A host keeps it".to_owned(),
-    }
-}
-
-/// How many places hold all of a drive.
-pub fn copies(n: u32) -> String {
-    if n == 1 {
-        "1 copy".to_owned()
-    } else {
-        format!("{n} copies")
-    }
-}
-
 /// The most characters of a deleted file's folder that its row says. The limit is fixed, because
 /// Files cannot measure its column. A place of up to `PLACE_MAX` characters is shown whole.
 pub const PLACE_MAX: usize = 14;
