@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use kotton_sdk::_generated::kotton::app::surface::{InputEvent, PointerKind};
+use kotton_sdk::_generated::kotton::app::surface::{InputEvent, KeyEvent, PointerKind};
 use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
@@ -61,7 +61,7 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
         InputEvent::Key(key) if key.pressed && key.code == "Tab" => {
             mutate(|screen| changed = screen.tab(key.modifiers.shift));
         }
-        InputEvent::Key(key) if key.pressed && matches!(key.code.as_str(), "Enter" | " ") => {
+        InputEvent::Key(key) if key.pressed && presses(key) => {
             if let Some(does) = state(|s| s.stop()) {
                 mutate(|screen| screen.act(&Tree, does, Instant::now));
                 changed = true;
@@ -83,6 +83,12 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
             rerender();
         }
     }
+}
+
+/// Whether a key presses what the Tab key is on. With one of these held it is a shortcut.
+fn presses(key: &KeyEvent) -> bool {
+    let held = key.modifiers.ctrl || key.modifiers.alt || key.modifiers.meta;
+    !held && matches!(key.code.as_str(), "Enter" | " ")
 }
 
 #[component]

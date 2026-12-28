@@ -523,13 +523,8 @@ pub fn unasked(answer: &str, way: TransferDirection) -> Line {
 }
 
 /// What is said where Kotton took no ask for a card to make a drive on.
-pub fn no_new_drive(answer: &str) -> Line {
-    let why = if refused(answer) {
-        "Files is not allowed to make a drive."
-    } else {
-        "No drive could be made."
-    };
-    trouble("", why.to_owned())
+pub fn no_new_drive() -> Line {
+    trouble("", "No drive could be made.".to_owned())
 }
 
 /// What is said where Kotton took no ask for the card of a drive.

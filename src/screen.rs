@@ -251,6 +251,8 @@ impl Screen {
             None => self.window.pick(row),
         }
         self.up = Some(Up::Menu(row.to_owned(), y));
+        // A right click comes with no press of the pointer.
+        self.leave_stop();
         self.take_down();
     }
 
@@ -434,7 +436,7 @@ impl Screen {
         match (&mut self.deleted, does) {
             (_, Does::NewDrive) => {
                 let asked = store.ask_new_drive();
-                self.unasked = asked.err().map(|why| words::no_new_drive(&why));
+                self.unasked = asked.err().map(|_| words::no_new_drive());
             }
             (_, Does::DriveSettings) => self.ask_settings(store),
             (Some(deleted), Does::Ask) => deleted.ask(),
@@ -703,10 +705,15 @@ impl Screen {
         std::iter::once(Does::NewDrive).chain(settings).collect()
     }
 
-    /// Go to the next stop or `back` to the one before, unless a question is up. Says whether it
-    /// did.
+    /// Whether a question, a menu or the list of open files is over the stops.
+    fn is_covered(&self) -> bool {
+        self.up.is_some() || self.question().is_some()
+    }
+
+    /// Go to the next stop or `back` to the one before, unless something is over them. Says
+    /// whether it did.
     pub fn tab(&mut self, back: bool) -> bool {
-        if self.question().is_some() {
+        if self.is_covered() {
             return false;
         }
         let stops = self.stops();
@@ -723,7 +730,7 @@ impl Screen {
 
     /// The stop that Tab is on, which Enter and Space press.
     pub fn stop(&self) -> Option<Does> {
-        let is_there = |stop: &Does| self.question().is_none() && self.stops().contains(stop);
+        let is_there = |stop: &Does| !self.is_covered() && self.stops().contains(stop);
         self.stop.filter(is_there)
     }
 

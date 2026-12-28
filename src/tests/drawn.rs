@@ -525,6 +525,45 @@ fn new_drive_asks_and_draws_no_card_of_its_own() {
 }
 
 #[test]
+fn enter_with_ctrl_alt_or_meta_held_presses_nothing() {
+    let sheet = window(Go::Folder(String::new()));
+    after(&sheet, key("Tab", false));
+    for code in ["Enter", " "] {
+        for held in [
+            ModifierFlags { ctrl: true, ..NONE },
+            ModifierFlags { alt: true, ..NONE },
+            ModifierFlags { meta: true, ..NONE },
+        ] {
+            let mut event = key(code, false);
+            if let InputEvent::Key(key) = &mut event {
+                key.modifiers = held;
+            }
+            let (read, drawn) = after(&sheet, event);
+            assert!(read.is_empty() && drawn.is_empty(), "{code:?} {held:?}");
+        }
+    }
+    assert_eq!(after(&sheet, key("Enter", false)).0, ["ask_new_drive"]);
+}
+
+#[test]
+fn while_a_menu_is_open_enter_asks_for_no_card() {
+    let sheet = window(Go::Folder(String::new()));
+    let row = row(&sheet);
+    after(&sheet, key("Tab", false));
+    assert_eq!(state(|s| s.stop()), Some(Does::NewDrive));
+    after(&sheet, dom("contextmenu", row));
+    assert!(state(|s| s.menu_of("a.txt")).is_some());
+    for code in ["Enter", " ", "Tab", "Enter"] {
+        let (read, _) = after(&sheet, key(code, false));
+        assert!(read.is_empty(), "{code:?}: {read:?}");
+    }
+    // The right click took Tab off it, so it is not there once the menu is gone.
+    after(&sheet, escape(true));
+    assert!(state(|s| s.up().is_none()));
+    assert!(after(&sheet, key("Enter", false)).0.is_empty());
+}
+
+#[test]
 fn the_new_drive_row_is_under_the_drives_and_above_trash() {
     for held in [0, 1, 3] {
         HELD.set(held);

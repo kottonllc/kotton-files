@@ -538,11 +538,6 @@ fn an_ask_for_a_card_that_is_not_taken_is_said_until_the_next_click() {
         "this call has asked for a drive's card already",
     );
     for (does, answer, why) in [
-        (
-            Does::NewDrive,
-            may_not,
-            "Files is not allowed to make a drive.",
-        ),
         (Does::NewDrive, failed, "No drive could be made."),
         (
             Does::DriveSettings,
