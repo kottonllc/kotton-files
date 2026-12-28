@@ -77,6 +77,8 @@ pub struct Deleted {
     /// How many of `files` are drawn, at most.
     drawn: usize,
     trouble: Option<&'static str>,
+    /// Whether that is that this app may not see the list.
+    refused: bool,
     /// How many times the store was asked for the list.
     listings: u64,
     chosen: Option<Rc<Kept>>,
@@ -115,10 +117,12 @@ impl Deleted {
         let (files, unread) = match self.read(store) {
             Ok(read) => read,
             Err(answer) => {
+                self.refused = words::refused(&answer);
                 let why = Some(words::deleted_not_listed(&answer));
                 return std::mem::replace(&mut self.trouble, why) != why;
             }
         };
+        self.refused = false;
         let cleared = self.trouble.take().is_some();
         if files == self.files && unread == self.unread {
             return cleared;
@@ -237,6 +241,11 @@ impl Deleted {
 
     pub fn listings(&self) -> u64 {
         self.listings
+    }
+
+    /// Whether this app was told, when it last asked, that it may not see the list.
+    pub fn is_refused(&self) -> bool {
+        self.refused
     }
 
     /// The files that are drawn.

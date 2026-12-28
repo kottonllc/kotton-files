@@ -392,6 +392,17 @@ impl Window {
         steps
     }
 
+    /// Whether the top of the tree has a folder of this name, where the top is on show and was
+    /// read as far as that.
+    pub fn top_has(&self, name: &str) -> Option<bool> {
+        if !self.folder.is_empty() || self.trouble.is_some() {
+            return None;
+        }
+        let is_there = self.entries.iter().any(|e| e.is_dir && e.path == name);
+        let is_read = !self.unread || self.after.as_deref() >= Some(name);
+        (is_there || is_read).then_some(is_there)
+    }
+
     /// The entries that are drawn.
     pub fn rows(&self) -> &[Rc<Entry>] {
         &self.entries[..self.drawn.min(self.entries.len())]

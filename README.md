@@ -13,13 +13,17 @@ store: its tests run against a stand-in for one.
 - A sidebar leads to the person's files, to Documents and Photos while there is a folder of that
   name at the top, and to Trash, and marks where the person is. A window at most 560
   pixels wide hides it, and has a button beside the path that opens Trash.
-- A click on a folder opens it. The row above the list shows where the person is, and a click
-  on any part of it goes there, or lists the open folder again.
-- A click on a file selects it. Every row ends in three dots, shown on the row under the pointer
-  and on the selected one, which open a small menu of all that can be done with it: Open
-  externally…, Export… and Delete for a file, Delete for a folder, Put back and Delete in Trash. A
-  right click on a row opens the same menu, where Kotton's window passes one on. The menu goes over
-  its row where there is no room under it. A click elsewhere or Escape takes it away.
+- A click on a folder opens it, and a click on a row within half a second after does nothing, so a
+  double click opens that folder alone. The row above the list shows where the person is, and a
+  click on any part of it goes there, or lists the open folder again.
+- A click on a file selects it, and a second one on it within half a second asks to open it
+  externally, as Open externally… in its menu does. That is timed from when each click reaches
+  Files. Of a kind that Kotton does not open externally it says so. Every row ends in three dots,
+  shown on the row under the pointer and on the selected one, which open a small menu of all that
+  can be done with it: Open externally…, Export… and Delete for a file, Delete for a folder, Put
+  back and Delete in Trash. A right click on a row opens the same menu, where Kotton's window passes
+  one on. The menu goes over its row where there is no room under it. A click elsewhere or Escape
+  takes it away.
 - Delete asks once, in the middle of the window, and says that what is deleted stays in Trash for
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
@@ -72,12 +76,22 @@ store: its tests run against a stand-in for one.
   bytes, so in a folder of more than 1024 entries one read later can sort above rows already
   drawn, and a press of `Show more` can add more than 200 rows.
 - A folder that cannot be read says so, with a way to try again.
-- The folder or the list on show is read again after each click or key in the window, and when
-  the window gains focus, so a file that appeared or left is listed or gone. The rows drawn, the
-  selection and the place scrolled to are kept, and a selected file that left is said to be
-  gone. A row that appears above the ones in sight moves them down by its height. This asks for
-  one page where the folder has fewer than 1024 entries, and otherwise for as many as hold what
-  was read. The sidebar's rows are asked about each time too, in three short listings.
+- To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
+  reads only what it changes: to open a folder or Trash lists that, and to delete a file or put one
+  back takes its row away and lists nothing. When Kotton says that a transfer or a file open
+  externally changed, Files reads how that stands, and the list on show if an import is over, a save
+  came back or a file was closed. Kotton says that of an open file only to the start of Files that
+  asked for it, so while one from before is open, or a delete waits, each click asks how the open
+  files stand. Kotton draws nothing of an answer to a click until Files has given all of it, so a
+  folder that is slow to list shows nothing while it is read.
+- A file that another device adds or deletes is listed or gone when its folder is next read: when
+  the person goes to it, also by its own name in the path, on those words from Kotton, and when the
+  window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and
+  the place scrolled to are kept, and a selected file that left is said to be gone. A row that
+  appears above the ones in sight moves them down by its height. This asks for one page where the
+  folder has fewer than 1024 entries, and otherwise for as many as hold what was read. The sidebar's
+  rows are asked about at the start and when the window gains focus, in three short listings, and
+  follow what is read of the top folder.
 - It is dark in a window whose `prefers-color-scheme` is dark and light in any other, and
   changes with it.
 
