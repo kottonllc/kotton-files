@@ -34,6 +34,7 @@ const LENGTHS: &[(&str, u32)] = &[
     ("list-max", 440),
     ("strip-height", STRIP),
     ("ask-width", 360),
+    ("places-height", 5 * ROW),
 ];
 
 /// The side of the three dots at the end of a row, and the height of one item of a menu.

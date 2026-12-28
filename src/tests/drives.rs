@@ -4,18 +4,18 @@
 use super::*;
 use crate::drives::same;
 
-const SECOND: Dir = Dir(2);
+pub(super) const SECOND: Dir = Dir(2);
 const THIRD: Dir = Dir(3);
 
 /// Two drives that this device keeps, `Home` and `Scratch`, with these paths.
-fn two(first: &[&str], second: &[&str]) -> Tree {
+pub(super) fn two(first: &[&str], second: &[&str]) -> Tree {
     let mut tree = tree(first);
     tree.others = vec![super::tree(second)];
     tree.drives.borrow_mut().push(drive(SECOND, here(SCRATCH)));
     tree
 }
 
-const SCRATCH: &str = "Scratch";
+pub(super) const SCRATCH: &str = "Scratch";
 
 /// The drive of each call that is of one while that is done.
 fn of(tree: &Tree, does: impl FnOnce()) -> Vec<(&'static str, Dir)> {

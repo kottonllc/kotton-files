@@ -12,7 +12,7 @@ name = "app"
 crate-type = ["cdylib"]
 
 [dependencies]
-kotton-sdk = { git = "https://github.com/kottonllc/kotton-sdk", rev = "1df82944d986a6548bfd86ba6e266791adb90764", features = ["dioxus"] }
+kotton-sdk = { git = "https://github.com/kottonllc/kotton-sdk", rev = "51f2bb4f54c89325ba55e5a1ceba115130f8790f", features = ["dioxus"] }
 
 [dev-dependencies]
 serde_json = "1"

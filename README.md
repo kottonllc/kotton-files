@@ -19,8 +19,9 @@ store: its tests run against a stand-in for one.
   beside the path in a drive that this computer keeps, for its card of that drive. Files gives
   Kotton nothing with either and is told nothing of the card. The drive made is a row, and a new
   name is shown, once Kotton says that the drives changed, and the window stays where it was. An ask
-  that is not taken is said at the bottom of the window. The Tab key goes between the two, and Enter
-  or Space presses the one it is on.
+  that is not taken is said at the bottom of the window. The Tab key goes between the two and the
+  Cancel of a move or a copy to another drive, and in the picker of one through all that can be
+  pressed. Enter or Space presses the one it is on.
 - A click on a drive opens its top folder, and its name is above the list. Where Kotton cannot say
   what a drive is, its row has the name `Drive`, and its place in the order where there are more of
   those, and nothing is said of it.
@@ -34,12 +35,12 @@ store: its tests run against a stand-in for one.
 - A click on a file selects it, and a second one on it within half a second asks to open it
   externally, as Open externally… in its menu does. That is timed from when each click reaches
   Files. Of a kind that Kotton does not open externally it says so, without asking Kotton, and its
-  menu has no Open externally…. Every row ends in three dots,
-  shown on the row under the pointer and on the selected one, which open a small menu of all that
-  can be done with it: Open externally…, Export… and Delete for a file, Delete for a folder, Put
-  back and Delete in Trash. A right click on a row opens the same menu, where Kotton's window passes
-  one on. The menu goes over its row where there is no room under it. A click elsewhere or Escape
-  takes it away.
+  menu has no Open externally…. Every row ends in three dots, shown on the row under the pointer and
+  on the selected one, which open a small menu of all that can be done with it: Open externally…,
+  Export…, Move to…, Copy to… and Delete for a file, the last three for a folder, Put back and
+  Delete in Trash. A right click on a row opens the same menu, where Kotton's window passes one on.
+  The menu goes over its row where there is no room under it. A click elsewhere or Escape takes it
+  away.
 - Delete asks once, in the middle of the window, and says that what is deleted stays in Trash for
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
@@ -48,6 +49,16 @@ store: its tests run against a stand-in for one.
   is of, and how it goes is said in all of them. Export… saves a copy of a file into a folder the
   person picks the same way. A name that is taken is kept, and the file that comes is `name (2)`.
   Files is never told where on the computer that was.
+- Move to… and Copy to… take a file, or a folder with everything in it, to another drive. They are
+  offered while there is another that Files may write in and no files are being copied, and Move to…
+  not for a file that is open externally. Either opens a picker in the middle of the window: the
+  other drives, then the folders of the one that is opened, each read as it is opened, and a row
+  that goes back. Move here or Copy here asks Kotton, which does the work, and takes a click only
+  once what is open has been there for half a second. The bottom of the window says what is going
+  where, with Cancel, and then how it ended. What moved leaves its row, and the window stays where
+  it was. A folder of which some files were left out is said to be so, and not to be moved. How many
+  files of a folder are left is read at each click, since Kotton says only when a transfer starts
+  and ends.
 - What Files has to say is at the bottom of the window: a line for each thing, one above another,
   which wraps where it is long. With nothing to say there is none. It says how many files are being
   copied, and then how it ended, until the next click on anything else: how many came, each that was
@@ -82,7 +93,7 @@ store: its tests run against a stand-in for one.
   returns a file to where it was in the drive it was deleted from. Where something else is now
   there, Files says so and offers to keep both, the returned one under a second name such as `letter
   (2).pdf`, of which it tries twenty. Delete asks first, and there is no way back from it.
-- A button that confirms, which is Delete or Keep both, answers only once its
+- A button that confirms, which is Delete, Keep both, Move here or Copy here, answers only once its
   question has been there for half a second. A click on it before that does nothing, so a double
   click does not confirm within half a second. Cancel answers at once.
 - Trash is there only where the whole of a drive is Files' to see. Kotton answers for no less, and
@@ -118,16 +129,17 @@ tells an app where the person is.
 
 ## What it does not do
 
-- Make or rename a folder, or rename or move a file. The contract has no rename, and an app's
-  window has no text field.
+- Make or rename a folder, rename a file, or move or copy one within its drive. The contract has no
+  rename, and an app's window has no text field.
 - Put back or delete for good more than one file at a time.
 - Show what is in a file, or say which program one is opened in.
 - Bring in a folder, or export one, or export more than one file at a time.
-- Show how far a copy is, or stop it. Closing the window ends it: the files already copied stay, and
-  the one in flight is not kept.
-- Make, rename or change a drive by itself, or move or copy a file to another.
+- Show how far a file is, or stop an import or an export. Closing the window ends it: the files
+  already copied stay, and the one in flight is not kept.
+- Make, rename or change a drive by itself.
 - Share or search.
-- Reach anything but New drive and Drive settings by the keyboard. The compositor gives an app's
+- Reach anything by the keyboard but New drive, Drive settings, the picker and the Cancel of a move
+  or a copy, so no menu. The compositor gives an app's
   window the keys, and no element in it the focus.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
@@ -148,6 +160,7 @@ Writing is what deleting a file takes.
 | `src/screen.rs` | the sidebar, which of the next two the window shows, the menu, the question and the line at the bottom |
 | `src/window.rs`, `src/deleted.rs` | a folder and Trash: what each shows, and what each click does |
 | `src/outside.rs` | the files open in another program: what Kotton says of each, and what is told of it |
+| `src/across.rs` | the picker of another drive, and what is known of what was sent to one |
 | `src/choices.rs` | what each menu offers, the answers to a question, and how long one waits for a yes |
 | `src/words.rs` | sizes, dates and sentences |
 | `src/view.rs`, `src/store.rs`, `src/app.rs` | the window, the files and the exports, through the kit |

@@ -3,6 +3,7 @@
 
 use kotton_sdk::fs::{KeeperKind, LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
 
+use crate::across::Sent;
 use crate::deleted::Kept;
 use crate::drives::Facts;
 use crate::outside::At;
@@ -359,30 +360,118 @@ pub fn copying(way: TransferDirection, n: u32) -> Line {
     let doing = match way {
         TransferDirection::BringingIn => "Importing",
         TransferDirection::SavingOut => "Exporting",
+        TransferDirection::CopyingAcross => "Copying",
+        TransferDirection::MovingAcross => "Moving",
     };
     news(&format!("{doing} {}…", files(n)), String::new())
 }
 
-/// How a transfer ended. Of one where the person picked nothing there is nothing to say.
+/// The question of the picker.
+pub fn where_to(name: &str, moves: bool) -> String {
+    let doing = if moves { "Move" } else { "Copy" };
+    format!("{doing} “{name}” to")
+}
+
+/// What is said while a thing goes to another drive, with `left` files of a folder still to copy,
+/// or 0 where that is not known.
+pub fn crossing(sent: &Sent, left: u32) -> Line {
+    let doing = if sent.moves() { "Moving" } else { "Copying" };
+    let mut says = format!("{doing} “{}” to {}…", sent.what.name(), sent.to_name);
+    if sent.what.is_dir && left > 0 {
+        says.push_str(&format!(" ({} left)", files(left)));
+    }
+    news(&says, String::new())
+}
+
+/// How that ended, a sentence to a line. That a folder is there says nothing of the files in it, so
+/// it is said to be copied or moved only where none was left out.
+pub fn crossed(sent: &Sent, end: &TransferOutcome) -> Option<Line> {
+    if end.refused.is_some() || end.cut_short {
+        return copied(sent.way, end);
+    }
+    let Sent {
+        from_name, to_name, ..
+    } = sent;
+    let name = sent.what.name();
+    let is_why = |why| end.left_out.iter().any(|file| file.why == why);
+    let still = format!("still in {from_name}.");
+    let Some(kept_as) = &end.kept_as else {
+        let why = match end.left_out.as_slice() {
+            _ if is_why(LeftOutReason::NotWritten) => {
+                format!("could not be written to {to_name}")
+            }
+            _ if is_why(LeftOutReason::NotReadable) => why_not(LeftOutReason::NotReadable, true),
+            _ if sent.is_stopped => {
+                let says = format!("Stopped. “{name}” is {still}");
+                return Some(news(&says, String::new()));
+            }
+            [file] if !sent.what.is_dir => why_not(file.why, true),
+            _ => "could not be copied".to_owned(),
+        };
+        return Some(trouble("", format!("“{name}” {why}. It is {still}")));
+    };
+
+    let mut said = Vec::new();
+    if end.left_out_count > 0 {
+        let of = end.copied.saturating_add(end.left_out_count);
+        said.push(format!(
+            "Copied {} of {of} files in “{name}” to {to_name}.",
+            end.copied
+        ));
+        said.extend(left_out(sent.way, end).1);
+        if sent.moves() {
+            said.push(format!("“{name}” is {still}"));
+        }
+    } else if sent.moves() && !end.removed {
+        said.push(format!(
+            "“{name}” changed while it was being moved, so it is in {from_name} as well."
+        ));
+    } else {
+        let done = if sent.moves() { "Moved" } else { "Copied" };
+        said.push(format!("{done} “{name}” to {to_name}."));
+        // A folder with no file in it leaves nothing in Trash.
+        if end.removed && end.copied > 0 {
+            said.push(format!(
+                "The original is in {from_name}’s Trash for 30 days."
+            ));
+        }
+    }
+    if kept_as != name {
+        said.push(format!(
+            "There was a “{name}” there already, so this one is “{kept_as}”."
+        ));
+    }
+    Some(Line {
+        problem: end.left_out_count > 0 || sent.moves() && !end.removed,
+        ..news(&said.join("\n"), String::new())
+    })
+}
+
+/// How a transfer ended. Of one where the person picked nothing there is nothing to say, and of one
+/// between drives that ended before Files started, only that it was cut short.
 pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     let imports = way == TransferDirection::BringingIn;
     if let Some(why) = &end.refused {
         return Some(trouble("", why.clone()));
     }
+    let across =
+        "Everything is still in the drive it came from; part of a copy may be in the other.";
+    let (cut_short, missing) = match way {
+        TransferDirection::BringingIn => (
+            "The last import was cut short.",
+            "Some files may be missing.",
+        ),
+        TransferDirection::SavingOut => (
+            "The last export was cut short.",
+            "Some copies may be missing.",
+        ),
+        TransferDirection::CopyingAcross => ("The last copy was cut short.", across),
+        TransferDirection::MovingAcross => ("The last move was cut short.", across),
+    };
     if end.cut_short {
-        return Some(if imports {
-            trouble(
-                "The last import was cut short.",
-                "Some files may be missing.".to_owned(),
-            )
-        } else {
-            trouble(
-                "The last export was cut short.",
-                "Some copies may be missing.".to_owned(),
-            )
-        });
+        return Some(trouble(cut_short, missing.to_owned()));
     }
-    if !end.picked {
+    if !end.picked || is_across(way) {
         return None;
     }
 
@@ -405,7 +494,7 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
         format!("{done} {}.", files(end.copied))
     } else {
         let of = end.copied.saturating_add(end.left_out_count);
-        let (stopped, left) = left_out(imports, end);
+        let (stopped, left) = left_out(way, end);
         let after = if stopped { ", then stopped:" } else { "." };
         more = left;
         format!("{done} {} of {of}{after}", end.copied)
@@ -439,9 +528,31 @@ pub fn trouble(says: &str, more: String) -> Line {
     }
 }
 
+/// Whether a transfer is from one drive to another.
+pub fn is_across(way: TransferDirection) -> bool {
+    matches!(
+        way,
+        TransferDirection::CopyingAcross | TransferDirection::MovingAcross
+    )
+}
+
+/// Why one file was left out, after its name. `into` is whether it was to come into a drive.
+fn why_not(why: LeftOutReason, into: bool) -> String {
+    let why = match why {
+        LeftOutReason::TooLarge => "is too large",
+        LeftOutReason::NotAFile => "is not a file",
+        LeftOutReason::NotReadable => "could not be read",
+        LeftOutReason::NameNotUsable if into => "has a name Kotton can’t use",
+        LeftOutReason::NameNotUsable => "has a name this computer can’t use",
+        LeftOutReason::NotWritten | LeftOutReason::NotReached => "could not be copied",
+    };
+    why.to_owned()
+}
+
 /// Whether the transfer stopped where it was going, and a sentence for each way that files were
 /// left out. The name of an export is where the file is in the tree, and its last part is said.
-fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
+fn left_out(way: TransferDirection, end: &TransferOutcome) -> (bool, Vec<String>) {
+    let imports = way == TransferDirection::BringingIn;
     let name = |file: &LeftOut| format!("“{}”", last(&file.name));
     let unnamed = end.left_out_count.saturating_sub(end.left_out.len() as u32);
     let mut said = Vec::new();
@@ -472,11 +583,7 @@ fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
                 not_reached += 1;
                 continue;
             }
-            LeftOutReason::TooLarge => "is too large",
-            LeftOutReason::NotAFile => "is not a file",
-            LeftOutReason::NotReadable => "could not be read",
-            LeftOutReason::NameNotUsable if imports => "has a name Kotton can’t use",
-            LeftOutReason::NameNotUsable => "has a name this computer can’t use",
+            why => why_not(why, way != TransferDirection::SavingOut),
         };
         each.push(format!("{} {why}", name(file)));
     }
@@ -497,7 +604,11 @@ fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
         n => said.push(format!("{n} were not reached.")),
     }
     if others > 0 {
-        let not_done = if imports { "brought in" } else { "exported" };
+        let not_done = match way {
+            TransferDirection::BringingIn => "brought in",
+            TransferDirection::SavingOut => "exported",
+            TransferDirection::CopyingAcross | TransferDirection::MovingAcross => "copied",
+        };
         let named = if each.is_empty() { "" } else { ": " };
         said.push(format!(
             "{others} could not be {not_done}{named}{}.",
@@ -514,6 +625,10 @@ pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
         (TransferDirection::BringingIn, false) => "Nothing could be imported.",
         (TransferDirection::SavingOut, true) => "Files is not allowed to export this.",
         (TransferDirection::SavingOut, false) => "This file could not be exported.",
+        (TransferDirection::CopyingAcross, true) => "Files is not allowed to copy this there.",
+        (TransferDirection::CopyingAcross, false) => "This could not be copied.",
+        (TransferDirection::MovingAcross, true) => "Files is not allowed to move this there.",
+        (TransferDirection::MovingAcross, false) => "This could not be moved.",
     }
 }
 

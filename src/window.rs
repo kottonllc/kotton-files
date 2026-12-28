@@ -42,6 +42,13 @@ pub trait Store {
     /// Ask that copies of files be saved into a folder the person picks on their computer. An
     /// answer of `Ok` says the same.
     fn export_copy(&self, dir: Dir, files: &[String]) -> Result<(), String>;
+    /// Ask that a file or a folder be copied into a folder of another drive. An answer of `Ok` says
+    /// the same.
+    fn copy_to(&self, what: &At, to: &At) -> Result<(), String>;
+    /// Ask that it be moved there.
+    fn move_to(&self, what: &At, to: &At) -> Result<(), String>;
+    /// Stop the copy or the move to another drive.
+    fn stop_transfer(&self) -> Result<(), String>;
     /// Ask that a file be opened in the computer's own program for its kind. An answer of `Ok` says
     /// that it was asked and no more.
     fn open_outside(&self, at: &At) -> Result<(), String>;
@@ -119,6 +126,11 @@ pub enum End {
     More,
     /// The next entries could not be read, and why.
     Trouble(&'static str),
+}
+
+/// The folder that a path is in.
+pub fn above(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(above, _)| above)
 }
 
 /// Folders first, then files, each by name.
@@ -390,8 +402,7 @@ impl Window {
             return Ok(());
         }
         if what.is_dir && what.holds(&self.folder) {
-            let above = what.path.rsplit_once('/').map_or("", |(above, _)| above);
-            self.open(store, above);
+            self.open(store, above(&what.path));
             return Ok(());
         }
         self.entries.retain(|e| e.path != what.path);
@@ -404,6 +415,36 @@ impl Window {
             }
         }
         Ok(())
+    }
+
+    /// Take away the row of what went to another drive. Where the folder on show went with it, what
+    /// is shown is the one it was in, once that is read again.
+    pub fn forget(&mut self, what: &Entry) {
+        if what.is_dir && what.holds(&self.folder) {
+            *self = Window {
+                dir: self.dir,
+                folder: above(&what.path).to_owned(),
+                listings: self.listings,
+                ..Window::default()
+            };
+            return;
+        }
+        self.entries.retain(|e| e.path != what.path);
+        if self.chosen.as_ref().is_some_and(|c| c.path == what.path) {
+            self.chosen = None;
+            self.stands = Chosen::Quiet;
+        }
+    }
+
+    /// The folders among the rows, and what follows them.
+    pub fn folders(&self) -> (impl Iterator<Item = &Entry>, End) {
+        let end = match self.end() {
+            // Folders come first, so a row that is a file is after the last that was read.
+            End::More if !self.unread && self.rows().last().is_some_and(|e| !e.is_dir) => End::All,
+            end => end,
+        };
+        let rows = self.rows().iter().map(|e| &**e);
+        (rows.filter(|e| e.is_dir), end)
     }
 
     /// The open drive.
