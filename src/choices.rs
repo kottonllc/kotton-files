@@ -63,7 +63,7 @@ pub fn listed(strip: Strip, exports: bool, outside: Option<Does>) -> Vec<Choice>
             let export = exports.then_some(choice("Export", "", Does::Export));
             let outside = outside.map(|does| match does {
                 Does::CloseOutside => choice("Done editing", "", does),
-                _ => choice("Use external app", "", Does::OpenOutside),
+                _ => choice("Open externally…", "", Does::OpenOutside),
             });
             let delete = choice("Delete", "", Does::Ask);
             export.into_iter().chain(outside).chain([delete]).collect()

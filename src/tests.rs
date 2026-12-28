@@ -700,14 +700,14 @@ fn the_sheet_names_only_what_the_tokens_define() {
 fn the_question_says_where_a_deleted_file_goes() {
     let (asked, said) = words::delete("a.txt", false);
     assert_eq!(asked, "Delete “a.txt”?");
-    assert_eq!(said, "It moves to Trash and is kept for 30 days.");
+    assert_eq!(said, "It stays in Trash for 30 days.");
     let (asked, said) = words::delete("Trip", true);
     assert_eq!(asked, "Delete “Trip” and everything in it?");
     assert!(said.contains("Trash") && said.contains("30 days"));
     let (asked, said) = words::delete_now("a.txt");
     assert_eq!(asked, "Delete “a.txt” for good?");
     assert!(said.contains("can’t be undone") && said.contains("when they next sync"));
-    assert!(said.ends_with(" If you use a host, it keeps its sealed copy for now."));
+    assert!(said.ends_with(" Any host keeps its sealed copy for now."));
 }
 
 #[test]
@@ -1315,7 +1315,7 @@ fn with_no_transfer_nothing_is_said_and_both_are_offered() {
     let (tree, mut screen) = notes();
     assert_eq!(said(&screen), None);
     assert!(screen.imports());
-    assert_eq!(offered(&screen), ["Export", "Use external app", "Delete"]);
+    assert_eq!(offered(&screen), ["Export", "Open externally…", "Delete"]);
 
     screen.go(&tree, &Go::Folder(String::new()));
     assert!(screen.imports(), "at the top too");
@@ -1360,7 +1360,7 @@ fn while_the_dialog_is_open_the_panel_is_as_it_was() {
     click(&tree, &mut screen, Does::Import);
     stands(&tree, &mut screen, BringingIn, TransferState::Choosing);
     assert_eq!(said(&screen), None);
-    assert_eq!(offered(&screen), ["Export", "Use external app", "Delete"]);
+    assert_eq!(offered(&screen), ["Export", "Open externally…", "Delete"]);
     // One dialog is open already.
     click(&tree, &mut screen, Does::Import);
     click(&tree, &mut screen, Does::Export);
@@ -1434,7 +1434,7 @@ fn while_files_are_copied_the_panel_says_how_many_and_offers_no_other() {
         stands(&tree, &mut screen, way, TransferState::Running(files));
         assert_eq!(said(&screen), fine(words));
         assert!(!screen.imports());
-        assert_eq!(offered(&screen), ["Use external app", "Delete"]);
+        assert_eq!(offered(&screen), ["Open externally…", "Delete"]);
 
         // It stays said, whatever is clicked.
         click(&tree, &mut screen, Does::Import);
@@ -1496,14 +1496,14 @@ fn every_file_copied_says_what_became_of_them() {
         (
             SavingOut,
             ended(3, &[]),
-            "Exported 3 files. The copies are ordinary files on this computer, outside Kotton: \
-             not sealed, and they won’t follow changes you make here.",
+            "Exported 3 files. The copies are outside Kotton: \
+             not sealed, and they won’t follow changes here.",
         ),
         (
             SavingOut,
             kept_both(1, 1),
-            "Exported 1 file. The copy is an ordinary file on this computer, outside Kotton: \
-             not sealed, and it won’t follow changes you make here. \
+            "Exported 1 file. The copy is outside Kotton: \
+             not sealed, and it won’t follow changes here. \
              1 had a name already there and was saved as “name (2)”.",
         ),
     ] {
@@ -1609,11 +1609,11 @@ fn a_transfer_cut_short_is_said_when_files_next_starts() {
         (
             BringingIn,
             "The last import was cut short. \
-             Some files may not have come in; the ones that did are in the list.",
+             Some files may be missing.",
         ),
         (
             SavingOut,
-            "The last export was cut short. Some copies may not have been saved.",
+            "The last export was cut short. Some copies may be missing.",
         ),
     ] {
         let tree = tree(&["a.txt"]);
@@ -1745,18 +1745,13 @@ fn note(screen: &Screen) -> &'static str {
 }
 
 const A: &str = "Notes/a.txt";
-const OPENS: [&str; 3] = ["Export", "Use external app", "Delete"];
+const OPENS: [&str; 3] = ["Export", "Open externally…", "Delete"];
 const DONE: [&str; 3] = ["Export", "Done editing", "Delete"];
 
 #[test]
 fn each_state_has_its_mark_its_button_and_its_words() {
-    let open =
-        "What you save there comes back here until you choose Done editing, or Kotton locks \
-                or quits. Then the copy on this computer is removed. It can stay readable longer \
-                if the power is lost, or on Windows while the program holds it. A save in the \
-                last two seconds before a lock, or after it, does not come back.";
-    let held = "A program is still holding this file’s copy on this computer. Close it there, and \
-                Kotton will remove the copy.";
+    let open = "Saves come back here until you’re done.";
+    let held = "A program is still using this file’s copy. Close it there and Kotton removes it.";
     for (state, marked, buttons, words) in [
         (
             OutsideState::Asking,
@@ -1765,7 +1760,7 @@ fn each_state_has_its_mark_its_button_and_its_words() {
             "",
         ),
         (OutsideState::NotOpened, "", &OPENS, ""),
-        (OutsideState::Open, "Open in another program", &DONE, open),
+        (OutsideState::Open, "Open externally", &DONE, open),
         (OutsideState::Closed, "", &OPENS, ""),
         (OutsideState::NotRemoved, "", &OPENS, held),
     ] {
@@ -1861,27 +1856,27 @@ fn an_ask_to_open_or_close_that_is_refused_says_why_in_files_words() {
         (
             Does::OpenOutside,
             "over the limit: an app may have 8 files open outside at once",
-            "Eight files are open in other programs. Choose Done editing on one first.",
+            "Eight files are open externally. Choose Done editing on one first.",
         ),
         (
             Does::OpenOutside,
             "Kotton does not open this kind of file in another program",
-            "Kotton does not open this kind of file in another program. Export it instead.",
+            "Kotton can’t open this kind of file externally. Export it instead.",
         ),
         (
             Does::OpenOutside,
             "permission denied: 'Your files' is read-only",
-            "Files is not allowed to open this in another program.",
+            "Files is not allowed to open this externally.",
         ),
         (
             Does::OpenOutside,
             "files.open-outside 'Notes/a.txt': the host could not do this",
-            "This file could not be opened in another program.",
+            "This file couldn’t be opened externally.",
         ),
         (
             Does::CloseOutside,
             "not open outside",
-            "This file is no longer open in another program.",
+            "This file is no longer open externally.",
         ),
         (
             Does::CloseOutside,
@@ -1922,7 +1917,7 @@ fn the_first_save_says_that_the_version_from_before_is_in_trash() {
     saved(&mut screen, 1, false);
     assert!(news(&screen).is_empty(), "Kotton does not say that it is");
     saved(&mut screen, 2, true);
-    let words = "Saved. The version from before is in Trash.";
+    let words = "Saved. The earlier version is in Trash.";
     assert_eq!(news(&screen), [("a.txt", words)]);
     screen.press(&tree, A);
     saved(&mut screen, 3, true);
@@ -1931,7 +1926,7 @@ fn the_first_save_says_that_the_version_from_before_is_in_trash() {
 
 #[test]
 fn the_end_says_once_that_later_saves_do_not_come_back() {
-    let words = "What you save in the other program now does not come back.";
+    let words = "Later saves in the other program won’t come back.";
     for over in [OutsideState::Closed, OutsideState::NotRemoved] {
         let (tree, mut screen) = notes();
         stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
@@ -1978,7 +1973,7 @@ fn a_file_open_when_files_starts_is_marked() {
         trouble: None,
     });
     screen.look(&tree, true);
-    assert_eq!(mark(&screen, "a.txt"), "Open in another program");
+    assert_eq!(mark(&screen, "a.txt"), "Open externally");
 }
 
 #[test]
@@ -2003,8 +1998,7 @@ fn an_edit_kept_under_another_name_is_said_once() {
             panic!("{:?}", screen.told_of_outside());
         };
         let saved = words::last(beside);
-        let says =
-            format!("“a.txt” changed here while it was open. Your edit is saved as “{saved}”.");
+        let says = format!("“a.txt” changed here too. Your edit is saved as “{saved}”.");
         assert_eq!((&line.says, line.more.as_str()), (&says, ""));
         assert!(!line.problem);
 
@@ -2030,12 +2024,11 @@ fn a_file_asked_about_or_open_outside_is_not_deleted() {
     for (state, why) in [
         (
             OutsideState::Asking,
-            "Kotton is asking whether to open this file in another program. Answer that first, \
-             then delete it.",
+            "Answer Kotton’s question first, then delete it.",
         ),
         (
             OutsideState::Open,
-            "This file is open in another program. Choose Done editing first, then delete it.",
+            "Choose Done editing first, then delete it.",
         ),
     ] {
         let (tree, mut screen) = notes();

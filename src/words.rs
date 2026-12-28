@@ -10,7 +10,7 @@ pub const TOP: &str = "Your files";
 pub const EMPTY: &str = "Nothing here yet.";
 /// What the screen of deleted files is called.
 pub const DELETED: &str = "Trash";
-pub const NOTHING_DELETED: &str = "Trash is empty. Files you delete are kept here for 30 days.";
+pub const NOTHING_DELETED: &str = "Trash is empty.";
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
 
@@ -43,12 +43,12 @@ pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
     if is_dir {
         (
             format!("Delete “{name}” and everything in it?"),
-            "Its files move to Trash and are kept for 30 days.",
+            "Its files stay in Trash for 30 days.",
         )
     } else {
         (
             format!("Delete “{name}”?"),
-            "It moves to Trash and is kept for 30 days.",
+            "It stays in Trash for 30 days.",
         )
     }
 }
@@ -57,8 +57,8 @@ pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
 pub fn delete_now(name: &str) -> (String, &'static str) {
     (
         format!("Delete “{name}” for good?"),
-        "This can’t be undone. It is removed from this device now, and from your other devices \
-         when they next sync. If you use a host, it keeps its sealed copy for now.",
+        "This can’t be undone. Your other devices remove it when they next sync. Any host keeps its \
+         sealed copy for now.",
     )
 }
 
@@ -232,7 +232,7 @@ pub struct Line {
 pub fn row_outside(state: OutsideState) -> &'static str {
     match state {
         OutsideState::Asking => "Waiting for your answer",
-        OutsideState::Open => "Open in another program",
+        OutsideState::Open => "Open externally",
         OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
     }
 }
@@ -240,39 +240,33 @@ pub fn row_outside(state: OutsideState) -> &'static str {
 /// Why a file is not deleted while it is open in another program, or about to be.
 pub fn not_deleted_yet(state: OutsideState) -> &'static str {
     match state {
-        OutsideState::Asking => {
-            "Kotton is asking whether to open this file in another program. Answer that first, \
-             then delete it."
-        }
-        OutsideState::Open => {
-            "This file is open in another program. Choose Done editing first, then delete it."
-        }
+        OutsideState::Asking => "Answer Kotton’s question first, then delete it.",
+        OutsideState::Open => "Choose Done editing first, then delete it.",
         OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
     }
 }
 
 /// What is said where the file had changed here, so that an edit was saved under another name.
 pub fn beside(name: &str, beside: &str) -> Line {
-    let says =
-        format!("“{name}” changed here while it was open. Your edit is saved as “{beside}”.");
+    let says = format!("“{name}” changed here too. Your edit is saved as “{beside}”.");
     news(&says, String::new())
 }
 
 /// What is said of a file's first save brought back, once the version from before is in Trash.
-pub const SAVED: &str = "Saved. The version from before is in Trash.";
+pub const SAVED: &str = "Saved. The earlier version is in Trash.";
 /// What is said once a file is no longer open in another program.
-pub const DONE: &str = "What you save in the other program now does not come back.";
+pub const DONE: &str = "Later saves in the other program won’t come back.";
 
 /// Why Kotton was not asked to open a file in another program, from what was answered to the ask.
 pub fn not_opened(answer: &str) -> &'static str {
     if refused(answer) {
-        "Files is not allowed to open this in another program."
+        "Files is not allowed to open this externally."
     } else if answer.starts_with("over the limit: ") {
-        "Eight files are open in other programs. Choose Done editing on one first."
+        "Eight files are open externally. Choose Done editing on one first."
     } else if answer == "Kotton does not open this kind of file in another program" {
-        "Kotton does not open this kind of file in another program. Export it instead."
+        "Kotton can’t open this kind of file externally. Export it instead."
     } else {
-        "This file could not be opened in another program."
+        "This file couldn’t be opened externally."
     }
 }
 
@@ -288,7 +282,7 @@ pub fn news(says: &str, more: String) -> Line {
 /// Why a file is not closed, from what was answered to Done editing.
 pub fn not_closed(answer: &str) -> &'static str {
     if answer == "not open outside" {
-        "This file is no longer open in another program."
+        "This file is no longer open externally."
     } else {
         "Kotton could not finish with this file. Choose Done editing again."
     }
@@ -302,15 +296,9 @@ pub fn last(path: &str) -> &str {
 /// What the panel says under a file, of how it stands in another program.
 pub fn outside(state: OutsideState) -> &'static str {
     match state {
-        OutsideState::Open => {
-            "What you save there comes back here until you choose Done editing, or Kotton locks or \
-             quits. Then the copy on this computer is removed. It can stay readable longer if the \
-             power is lost, or on Windows while the program holds it. A save in the last two \
-             seconds before a lock, or after it, does not come back."
-        }
+        OutsideState::Open => "Saves come back here until you’re done.",
         OutsideState::NotRemoved => {
-            "A program is still holding this file’s copy on this computer. Close it there, and \
-             Kotton will remove the copy."
+            "A program is still using this file’s copy. Close it there and Kotton removes it."
         }
         OutsideState::Asking | OutsideState::NotOpened | OutsideState::Closed => "",
     }
@@ -350,12 +338,12 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
         return Some(if imports {
             trouble(
                 "The last import was cut short.",
-                "Some files may not have come in; the ones that did are in the list.".to_owned(),
+                "Some files may be missing.".to_owned(),
             )
         } else {
             trouble(
                 "The last export was cut short.",
-                "Some copies may not have been saved.".to_owned(),
+                "Some copies may be missing.".to_owned(),
             )
         });
     }
@@ -371,12 +359,10 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
                 (true, 1) => "The original is still on your computer.",
                 (true, _) => "The originals are still on your computer.",
                 (false, 1) => {
-                    "The copy is an ordinary file on this computer, outside Kotton: not sealed, \
-                     and it won’t follow changes you make here."
+                    "The copy is outside Kotton: not sealed, and it won’t follow changes here."
                 }
                 (false, _) => {
-                    "The copies are ordinary files on this computer, outside Kotton: not sealed, \
-                     and they won’t follow changes you make here."
+                    "The copies are outside Kotton: not sealed, and they won’t follow changes here."
                 }
             }
             .to_owned(),
