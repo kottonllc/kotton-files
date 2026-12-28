@@ -43,9 +43,20 @@ fn with<T>(dir: Dir, does: impl FnOnce(&Directory) -> T) -> Option<T> {
     })
 }
 
+const NOT_HELD: &str = "this drive is not held";
+
 /// Ask that of the directory of a drive.
 fn ask<T>(dir: Dir, asks: impl FnOnce(&Directory) -> Result<T, String>) -> Result<T, String> {
-    with(dir, asks).unwrap_or_else(|| Err("this drive is not held".to_owned()))
+    with(dir, asks).unwrap_or_else(|| Err(NOT_HELD.to_owned()))
+}
+
+/// Ask that of the directories of two drives.
+fn ask_both(
+    from: Dir,
+    to: Dir,
+    asks: impl FnOnce(&Directory, &Directory) -> Result<(), String>,
+) -> Result<(), String> {
+    with(from, |from| ask(to, |to| asks(from, to))).unwrap_or_else(|| Err(NOT_HELD.to_owned()))
 }
 
 impl Store for Tree {
@@ -66,6 +77,7 @@ impl Store for Tree {
                 drives.push(Drive {
                     dir,
                     label: directory.label(),
+                    writes: directory.writable(),
                     facts: facts.clone(),
                 });
                 held.dirs.push((dir, directory));
@@ -145,6 +157,26 @@ impl Store for Tree {
         let way = TransferDirection::SavingOut;
         ask(dir, |root| fs::export_copy(root, files))
             .inspect_err(|e| eprintln!("files: export-copy: {}", words::not_asked(e, way)))
+    }
+
+    fn copy_to(&self, what: &At, to: &At) -> Result<(), String> {
+        let way = TransferDirection::CopyingAcross;
+        ask_both(what.dir, to.dir, |from, into| {
+            fs::copy_to(from, &what.path, into, &to.path)
+        })
+        .inspect_err(|e| eprintln!("files: copy-to: {}", words::not_asked(e, way)))
+    }
+
+    fn move_to(&self, what: &At, to: &At) -> Result<(), String> {
+        let way = TransferDirection::MovingAcross;
+        ask_both(what.dir, to.dir, |from, into| {
+            fs::move_to(from, &what.path, into, &to.path)
+        })
+        .inspect_err(|e| eprintln!("files: move-to: {}", words::not_asked(e, way)))
+    }
+
+    fn stop_transfer(&self) -> Result<(), String> {
+        fs::stop_transfer().inspect_err(|_| eprintln!("files: stop-transfer: nothing to stop"))
     }
 
     fn transfer(&self) -> Option<Transfer> {

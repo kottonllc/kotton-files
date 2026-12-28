@@ -13,6 +13,7 @@ use kotton_sdk::render::{
 };
 use kotton_sdk::state::register_rerender;
 
+use crate::across::Places;
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
 use crate::outside::At;
@@ -112,6 +113,9 @@ pub fn Files() -> Element {
             if let Some(question) = state(|s| s.question()) {
                 Ask { question }
             }
+            if let Some(places) = state(|s| s.places()) {
+                Pick { places }
+            }
         }
     }
 }
@@ -175,11 +179,8 @@ fn SideRow(side: Side) -> Element {
         to,
         here,
     } = side;
-    let (kind, shape) = match (&to, away) {
-        (Go::Deleted, _) => ("last", Shape::Bin),
-        (_, true) => ("drive", Shape::Drives),
-        (_, false) => ("drive", Shape::Drive),
-    };
+    let kind = if to == Go::Deleted { "last" } else { "drive" };
+    let shape = Shape::of(&to, away);
     let chosen = if here { " chosen" } else { "" };
     let title = says
         .as_ref()
@@ -300,14 +301,15 @@ fn Rows() -> Element {
     }
 }
 
-/// What follows the last row.
+/// What follows the last row, of a list or of the `places` in the picker, which Tab reaches.
 #[component]
-fn Rest(end: End) -> Element {
+fn Rest(end: End, #[props(default)] places: bool) -> Element {
+    let on = if places { on_stop(Does::More) } else { "" };
     match end {
         End::All => rsx! {},
         End::More => rsx! {
             div {
-                class: "row more",
+                class: "row more{on}",
                 role: "button",
                 tabindex: "0",
                 onclick: more,
@@ -317,7 +319,7 @@ fn Rest(end: End) -> Element {
         End::Trouble(why) => rsx! {
             div { class: "cut", role: "alert",
                 div { "{why}" }
-                TryAgain {}
+                TryAgain { on }
             }
         },
     }
@@ -468,10 +470,10 @@ fn Menu(y: f64, items: Vec<Choice>) -> Element {
 /// What is said at the bottom of the window. With nothing to say there is nothing there.
 #[component]
 fn Bottom() -> Element {
-    let Foot { lines, open } = state(|s| s.foot());
+    let Foot { lines, open, stops } = state(|s| s.foot());
     rsx! {
         for (i , (line , done)) in lines.into_iter().enumerate() {
-            Said { key: "{i}", line, done }
+            Said { key: "{i}", line, done, stops: stops && i == 0 }
         }
         if !open.is_empty() {
             OpenFiles { files: open }
@@ -480,7 +482,7 @@ fn Bottom() -> Element {
 }
 
 #[component]
-fn Said(line: Line, done: bool) -> Element {
+fn Said(line: Line, done: bool, stops: bool) -> Element {
     let Line {
         says,
         more,
@@ -510,6 +512,15 @@ fn Said(line: Line, done: bool) -> Element {
                     }
                     div { "·" }
                     DoneEditing { at }
+                }
+            }
+            if stops {
+                div {
+                    class: "act{on_stop(Does::StopTransfer)}",
+                    role: "button",
+                    tabindex: "0",
+                    onclick: move |_| act(Does::StopTransfer),
+                    div { "Cancel" }
                 }
             }
         }
@@ -588,6 +599,71 @@ fn Ask(question: Question) -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The picker of where in another drive a thing goes. A click outside it says no.
+#[component]
+fn Pick(places: Places) -> Element {
+    let Places {
+        asks,
+        at,
+        open,
+        rows,
+        end,
+        answers,
+    } = places;
+    rsx! {
+        div { class: "scrim", onclick: move |_| act(Does::Cancel),
+            div {
+                class: "ask pick",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "{asks}",
+                onclick: move |event| event.stop_propagation(),
+                div { class: "title", "{asks}" }
+                div { class: "places",
+                    if let Some(open) = open {
+                        PlaceRow { shape: Shape::Back, name: open, does: Does::Back }
+                    }
+                    for at in [at] {
+                        // Keyed by the place, so that each list starts at its top.
+                        div { key: "{at}", class: "list", role: "list",
+                            for (i , Side { name , away , to , .. }) in rows.iter().cloned().enumerate() {
+                                PlaceRow { key: "{to:?}", shape: Shape::of(&to, away), name, does: Does::Into(i) }
+                            }
+                            Rest { end, places: true }
+                        }
+                    }
+                }
+                div { class: "choices",
+                    for Choice { says , class , does , .. } in answers {
+                        Button {
+                            key: "{says}",
+                            says,
+                            class: format!("{class}{}", on_stop(does)),
+                            onclick: move |_| act(does),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn PlaceRow(shape: Shape, name: String, does: Does) -> Element {
+    let back = if does == Does::Back { " back" } else { "" };
+    rsx! {
+        div {
+            class: "row{back}{on_stop(does)}",
+            role: "button",
+            tabindex: "0",
+            title: "{name}",
+            onclick: move |_| act(does),
+            Icon { shape }
+            Name { name: name.clone() }
         }
     }
 }
@@ -686,7 +762,7 @@ fn act(does: Does) {
 #[component]
 fn Button(
     says: &'static str,
-    #[props(default)] class: &'static str,
+    #[props(default, into)] class: String,
     onclick: EventHandler<Event<MouseData>>,
 ) -> Element {
     rsx! {
@@ -701,9 +777,9 @@ fn Button(
 }
 
 #[component]
-fn TryAgain() -> Element {
+fn TryAgain(#[props(default)] on: &'static str) -> Element {
     rsx! {
-        Button { says: "Try again", class: "primary", onclick: more }
+        Button { says: "Try again", class: "primary{on}", onclick: more }
     }
 }
 
@@ -712,6 +788,7 @@ enum Shape {
     Folder,
     File,
     Arrow,
+    Back,
     /// Asked to be opened in another program, and open there.
     Outside,
     Pencil,
@@ -725,6 +802,16 @@ enum Shape {
 }
 
 impl Shape {
+    /// That of somewhere a click leads, and for a drive whether it is kept `away`.
+    fn of(to: &Go, away: bool) -> Shape {
+        match (to, away) {
+            (Go::Deleted, _) => Shape::Bin,
+            (Go::Folder(_), _) => Shape::Folder,
+            (Go::Drive(_), true) => Shape::Drives,
+            (Go::Drive(_), false) => Shape::Drive,
+        }
+    }
+
     /// Its lines, and in one theme's colours what fills them, what draws them and how wide.
     fn drawn(self, p: &Palette) -> (&'static str, &'static str, &'static str, &'static str) {
         let line = |d| (d, "none", p.accent, "1.6");
@@ -742,6 +829,7 @@ impl Shape {
                 "1.5",
             ),
             Shape::Arrow => ("M9 6l6 6-6 6", "none", p.quiet, "2"),
+            Shape::Back => ("M15 6l-6 6 6 6", "none", p.quiet, "2"),
             Shape::Outside => (
                 "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4",
                 "none",

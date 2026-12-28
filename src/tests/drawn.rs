@@ -624,3 +624,42 @@ fn with_no_drive_the_window_says_so_and_nothing_else() {
     }
     HELD.set(1);
 }
+
+#[test]
+fn the_picker_is_drawn_with_nothing_asked_and_then_that_it_is_working() {
+    HELD.set(3);
+    let sheet = window(Go::Folder(String::new()));
+    let start = Instant::now();
+    let act = |does, at: u32| {
+        CALLS.take();
+        sheet.drawn();
+        mutate(|s| s.act(&Tree, does, || start + WAIT * at));
+        rerender();
+        (CALLS.take(), sheet.drawn())
+    };
+    mutate(|s| s.menu("a.txt", 0.0));
+    let (asked, drawn) = act(Does::MoveTo, 0);
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(drawn.contains("Move “a.txt” to") && !drawn.contains("Move here"));
+    let (asked, drawn) = act(Does::Into(0), 1);
+    assert_eq!(asked, ["list"]);
+    assert!(drawn.contains("Move here"));
+
+    // The keys reach what is in it, with the ring on it.
+    let (_, drawn) = after(&sheet, key("Tab", false));
+    assert!(drawn.contains("row back stop"));
+    let (_, drawn) = after(&sheet, key("Tab", true));
+    assert!(drawn.contains("button primary stop"));
+    let (asked, _) = after(&sheet, escape(true));
+    assert!(asked.is_empty() && state(|s| s.places().is_none()));
+
+    mutate(|s| s.menu("a.txt", 0.0));
+    act(Does::MoveTo, 2);
+    act(Does::Into(0), 3);
+    let (asked, drawn) = act(Does::Place, 4);
+    assert_eq!(asked, ["transfer", "move_to"]);
+    assert!(drawn.contains("Moving “a.txt” to Household…") && drawn.contains("\"Cancel\""));
+    let (asked, _) = act(Does::StopTransfer, 5);
+    assert_eq!(asked, ["stop_transfer"]);
+    HELD.set(1);
+}

@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 
 use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
+use crate::across::{Picker, Places, Sent};
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
 use crate::drives::{self, Dir, Drive, Facts};
 use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
-use crate::window::{Chosen, Store, Window};
+use crate::window::{above, Chosen, End, Entry, Store, Window};
 use crate::words::{self, Line};
 
 /// Somewhere a click can lead.
@@ -64,9 +65,11 @@ pub struct Foot {
     pub lines: Vec<(Line, bool)>,
     /// Where each file open in another program is, where there is more than one.
     pub open: Vec<At>,
+    /// Whether the first line is of what can be stopped.
+    pub stops: bool,
 }
 
-/// A row of the sidebar.
+/// A row of the sidebar, or of the picker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Side {
     pub name: String,
@@ -108,8 +111,12 @@ pub struct Screen {
     /// Whether files are being copied.
     copying: bool,
     over: Over,
-    /// The drive that the last transfer was asked for in, by this start.
-    asked_in: Option<Dir>,
+    /// The drives that the last transfer asked for by this start changes, or none.
+    changes: Vec<Dir>,
+    /// What that takes to another drive, if it does.
+    sent: Option<Sent>,
+    /// The picker of another drive.
+    picker: Option<Picker>,
     /// The files open in another program.
     outside: Outside,
     up: Option<Up>,
@@ -151,6 +158,12 @@ impl Screen {
         }
         self.drives = drives;
         let dirs = self.dirs();
+        let is_there = |picker: &Picker| dirs.contains(&picker.from);
+        self.picker = self.picker.take().filter(is_there);
+        if let Some(picker) = &mut self.picker {
+            let is_there = |open: &Window| dirs.contains(&open.dir());
+            picker.open = picker.open.take().filter(is_there);
+        }
         if !dirs.contains(&self.window.dir()) {
             self.left += self.window.listings();
             self.window = Window::of(dirs.first().copied().unwrap_or_default());
@@ -278,11 +291,13 @@ impl Screen {
     pub fn offers(&self) -> Vec<Choice> {
         match self.window.chosen() {
             _ if self.deleted.is_some() => choices::deleted(),
-            Some((entry, _)) if entry.is_dir => choices::folder(),
+            Some((entry, _)) if entry.is_dir => choices::folder(self.crosses(), self.writes()),
             Some((entry, _)) => choices::file(
                 self.exports(),
                 self.stands_outside(&entry.path),
                 is_opened_outside(&entry.path),
+                self.crosses(),
+                self.writes(),
             ),
             None => Vec::new(),
         }
@@ -298,6 +313,9 @@ impl Screen {
 
     /// Escape answers a question with no, or takes away what is up. Says whether there was either.
     pub fn escape(&mut self) -> bool {
+        if self.picker.take().is_some() {
+            return true;
+        }
         if self.question().is_some() {
             self.cancel();
             return true;
@@ -380,7 +398,8 @@ impl Screen {
             }
             open.clear();
         }
-        Foot { lines, open }
+        let stops = self.can_stop();
+        Foot { lines, open, stops }
     }
 
     /// What is said of the selected file for as long as it is selected: why it was not deleted or
@@ -415,9 +434,14 @@ impl Screen {
     /// Draw more rows of the list, or try again to read it.
     pub fn more(&mut self, store: &impl Store) {
         self.put_away();
-        match &mut self.deleted {
-            Some(deleted) => deleted.more(store),
-            None => self.window.more(store),
+        match (&mut self.picker, &mut self.deleted) {
+            (Some(picker), _) => {
+                if let Some(open) = &mut picker.open {
+                    open.more(store);
+                }
+            }
+            (None, Some(deleted)) => deleted.more(store),
+            (None, None) => self.window.more(store),
         }
         self.settle(store);
     }
@@ -430,7 +454,10 @@ impl Screen {
     pub fn act(&mut self, store: &impl Store, does: Does, clock: impl Fn() -> Instant) {
         self.put_away();
         let waited = |asked| clock().duration_since(asked) >= WAIT;
-        if does.confirms() && !self.asked.is_some_and(waited) {
+        let has_waited = self.asked.is_some_and(waited);
+        // Nor does the second click of the one that opened a place go on from there.
+        let is_open = self.picker.as_ref().is_some_and(|p| p.open.is_some());
+        if (does.confirms() || does.browses() && is_open) && !has_waited {
             return;
         }
         match (&mut self.deleted, does) {
@@ -439,6 +466,13 @@ impl Screen {
                 self.unasked = asked.err().map(|_| words::no_new_drive());
             }
             (_, Does::DriveSettings) => self.ask_settings(store),
+            (_, Does::MoveTo | Does::CopyTo) => self.pick_place(does),
+            (_, Does::Into(row)) => self.go_into(store, row),
+            (_, Does::Back) => self.go_back(store),
+            (_, Does::More) => self.more(store),
+            (_, Does::Place) => self.send(store),
+            (_, Does::StopTransfer) => self.stop_transfer(store),
+            (_, Does::Cancel) if self.picker.is_some() => self.picker = None,
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
             (Some(deleted), Does::PutBack) => deleted.put_back(store),
@@ -474,10 +508,179 @@ impl Screen {
         }
     }
 
-    /// Ask for files to be brought into the open folder, or for a copy of the selected file. One
-    /// transfer is at a time, whichever drive it is of, and beside one that is not over nothing is
-    /// asked.
-    fn ask_transfer(&mut self, store: &impl Store, way: TransferDirection) {
+    /// The drives but this one that Files may write in.
+    fn others(&self, dir: Dir) -> impl Iterator<Item = &Drive> {
+        let drives = self.drives.iter();
+        drives.filter(move |drive| drive.writes && drive.dir != dir)
+    }
+
+    /// Whether a row can go to another drive: one is held to write, and no files are being copied.
+    fn crosses(&self) -> bool {
+        self.imports() && self.others(self.window.dir()).next().is_some()
+    }
+
+    /// Whether Files may write in the open drive.
+    fn writes(&self) -> bool {
+        let dir = self.window.dir();
+        self.drives.iter().any(|d| d.dir == dir && d.writes)
+    }
+
+    /// Ask where to move the row whose menu it was, or a copy of it.
+    fn pick_place(&mut self, does: Does) {
+        let Some((what, _)) = self.window.chosen() else {
+            return;
+        };
+        if !self.offers().iter().any(|item| item.does == does) {
+            return;
+        }
+        let way = match does {
+            Does::MoveTo => TransferDirection::MovingAcross,
+            _ => TransferDirection::CopyingAcross,
+        };
+        self.picker = Some(Picker {
+            way,
+            from: self.window.dir(),
+            what: what.clone(),
+            open: None,
+        });
+        self.window.keep();
+        self.leave_stop();
+    }
+
+    /// What the picker shows, while it is up.
+    pub fn places(&self) -> Option<Places> {
+        let picker = self.picker.as_ref()?;
+        let row = |name: String, away, to| Side {
+            name,
+            says: None,
+            away,
+            to,
+            here: false,
+        };
+        let drive = |drive: &Drive| {
+            let away = drive.facts.as_ref().is_some_and(|facts| !facts.is_here());
+            row(self.name(drive.dir), away, Go::Drive(drive.dir))
+        };
+        let folder = |e: &Entry| row(e.name().to_owned(), false, Go::Folder(e.path.clone()));
+        let (at, open, rows, end) = match &picker.open {
+            None => {
+                let drives = self.others(picker.from).map(drive).collect();
+                (String::new(), None, drives, End::All)
+            }
+            Some(open) => {
+                let name = match open.folder() {
+                    "" => self.name(open.dir()),
+                    path => words::last(path).to_owned(),
+                };
+                let (folders, end) = open.folders();
+                let at = open.dir().row(open.folder());
+                (at, Some(name), folders.map(folder).collect(), end)
+            }
+        };
+        let moves = picker.way == TransferDirection::MovingAcross;
+        Some(Places {
+            asks: words::where_to(picker.what.name(), moves),
+            answers: choices::place(moves, open.is_some()),
+            at,
+            open,
+            rows,
+            end,
+        })
+    }
+
+    fn go_into(&mut self, store: &impl Store, row: usize) {
+        let rows = self.places().map(|places| places.rows).unwrap_or_default();
+        let to = rows.into_iter().nth(row).map(|side| side.to);
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        match (to, &mut picker.open) {
+            (Some(Go::Drive(dir)), open) => open.insert(Window::of(dir)).open(store, ""),
+            (Some(Go::Folder(path)), Some(open)) => open.open(store, &path),
+            _ => return,
+        }
+        self.leave_stop();
+    }
+
+    /// Show in the picker the folder that the open one is in, or the drives.
+    fn go_back(&mut self, store: &impl Store) {
+        if let Some(picker) = &mut self.picker {
+            match &mut picker.open {
+                Some(open) if !open.folder().is_empty() => {
+                    let to = above(open.folder()).to_owned();
+                    open.open(store, &to);
+                }
+                open => *open = None,
+            }
+            self.leave_stop();
+        }
+    }
+
+    /// Ask for the move or the copy into what is open in the picker, and take the picker away.
+    fn send(&mut self, store: &impl Store) {
+        let Some(Picker {
+            way,
+            from,
+            what,
+            open: Some(open),
+        }) = self.picker.take()
+        else {
+            return;
+        };
+        if !self.is_free(store) {
+            return;
+        }
+        let thing = At {
+            dir: from,
+            path: what.path.clone(),
+        };
+        let to = At {
+            dir: open.dir(),
+            path: open.folder().to_owned(),
+        };
+        let moves = way == TransferDirection::MovingAcross;
+        let asked = if moves {
+            store.move_to(&thing, &to)
+        } else {
+            store.copy_to(&thing, &to)
+        };
+        if let Err(answer) = asked {
+            self.line = Some(words::unasked(&answer, way));
+            return;
+        }
+        let sent = Sent {
+            way,
+            what,
+            from,
+            from_name: self.name(from),
+            to_name: self.name(to.dir),
+            is_stopped: false,
+        };
+        // No dialog comes first, so it is under way from here.
+        self.line = Some(words::crossing(&sent, 0));
+        self.copying = true;
+        self.over = Over::Before;
+        self.changes = moves.then_some(from).into_iter().chain([to.dir]).collect();
+        self.sent = Some(sent);
+    }
+
+    /// Whether a move or a copy to another drive is under way that was not stopped.
+    fn can_stop(&self) -> bool {
+        self.copying && self.sent.as_ref().is_some_and(|sent| !sent.is_stopped)
+    }
+
+    /// Stop it. How it ended is told when Kotton says so, also where it was over already.
+    fn stop_transfer(&mut self, store: &impl Store) {
+        if self.can_stop() && store.stop_transfer().is_ok() {
+            if let Some(sent) = &mut self.sent {
+                sent.is_stopped = true;
+            }
+        }
+    }
+
+    /// Whether no transfer stands in the way of another. One is at a time, whichever drive it is
+    /// of, and beside one that is not over nothing is asked.
+    fn is_free(&mut self, store: &impl Store) -> bool {
         let now = store.transfer();
         let is_over = |now: &Transfer| matches!(now.state, TransferState::Over(_));
         let is_free = now.as_ref().is_none_or(is_over);
@@ -485,14 +688,19 @@ impl Screen {
         if self.hear(now) == Heard::Files {
             self.read_again(store);
         }
-        if !is_free {
+        is_free
+    }
+
+    /// Ask for files to be brought into the open folder, or for a copy of the selected file.
+    fn ask_transfer(&mut self, store: &impl Store, way: TransferDirection) {
+        if !self.is_free(store) {
             return;
         }
         let dir = self.window.dir();
         let asked = match way {
             _ if !self.dirs().contains(&dir) => return,
             TransferDirection::BringingIn => store.import_into(dir, self.window.folder()),
-            TransferDirection::SavingOut => match self.window.chosen() {
+            _ => match self.window.chosen() {
                 Some((file, Chosen::Quiet | Chosen::Kept(_))) if !file.is_dir => {
                     store.export_copy(dir, std::slice::from_ref(&file.path))
                 }
@@ -503,7 +711,8 @@ impl Screen {
             Ok(()) => {
                 self.line = None;
                 self.over = Over::Before;
-                self.asked_in = Some(dir);
+                self.changes = vec![dir];
+                self.sent = None;
             }
             Err(answer) => self.line = Some(words::unasked(&answer, way)),
         }
@@ -568,30 +777,49 @@ impl Screen {
         }
     }
 
-    /// Take in how the transfer stands, and say what that changed. One that brings files in
-    /// changes the person's, and is listed once, when it is over, unless the window shows a folder
-    /// of another drive.
+    /// Take in how the transfer stands, and say what that changed. One that brings files into a
+    /// drive changes the person's, and is listed once, when it is over, unless the window shows a
+    /// folder of a drive it does not change.
     fn hear(&mut self, now: Option<Transfer>) -> Heard {
         let brings = now.as_ref().is_some_and(|transfer| {
             let some = match &transfer.state {
                 TransferState::Choosing | TransferState::Running(_) => false,
-                TransferState::Over(end) => end.copied > 0 || end.cut_short,
+                // A folder can come in with no file.
+                TransferState::Over(end) => {
+                    end.copied > 0 || end.cut_short || end.kept_as.is_some()
+                }
             };
             let shown = self.window.dir();
-            let is_shown = self.deleted.is_some() || self.asked_in.is_none_or(|dir| dir == shown);
-            some && is_shown && transfer.direction == TransferDirection::BringingIn
+            let is_known = !self.changes.is_empty();
+            let is_shown = self.deleted.is_some() || !is_known || self.changes.contains(&shown);
+            some && is_shown && transfer.direction != TransferDirection::SavingOut
         });
         let (line, copying, over) = match now {
             Some(Transfer { direction, state }) => match state {
                 TransferState::Choosing => (None, false, Over::News),
                 TransferState::Running(files) => {
-                    (Some(words::copying(direction, files)), true, Over::News)
+                    let line = match self.sent_by(direction) {
+                        Some(sent) => words::crossing(sent, files),
+                        None => words::copying(direction, files),
+                    };
+                    (Some(line), true, Over::News)
                 }
                 TransferState::Over(_) if self.over != Over::News => return Heard::Nothing,
-                TransferState::Over(end) => (words::copied(direction, &end), false, Over::Said),
+                TransferState::Over(end) => {
+                    let line = match self.sent_by(direction) {
+                        Some(sent) => words::crossed(sent, &end),
+                        None => words::copied(direction, &end),
+                    };
+                    let gone = self.sent_by(direction).filter(|_| end.removed);
+                    let gone = gone.filter(|sent| sent.from == self.window.dir());
+                    if let Some(what) = gone.map(|sent| sent.what.clone()) {
+                        self.window.forget(&what);
+                    }
+                    (line, false, Over::Said)
+                }
             },
             // What was said of one that is over stays, and one that ran is not said to still.
-            None if self.copying => (None, false, Over::News),
+            None if self.copying && self.over != Over::Before => (None, false, Over::News),
             None => return Heard::Nothing,
         };
         let is_news = (&line, copying, over) != (&self.line, self.copying, self.over);
@@ -601,6 +829,11 @@ impl Screen {
             (true, false) => Heard::News,
             (true, true) => Heard::Files,
         }
+    }
+
+    /// What this start sent to another drive, where a transfer that goes this way is of that.
+    fn sent_by(&self, way: TransferDirection) -> Option<&Sent> {
+        self.sent.as_ref().filter(|sent| sent.way == way)
     }
 
     /// Kotton said that the transfer changed. Read how it stands, and what the window shows where
@@ -624,11 +857,14 @@ impl Screen {
         self.hear_outside(store, &self.dirs())
     }
 
-    /// After a click, ask how the files open in another program stand where Kotton may never say
-    /// it. Says whether any of it changed.
+    /// After a click, ask what Kotton may never say: how the files open in another program stand,
+    /// and how many files of a folder are still to go to another drive. Says whether any of it
+    /// changed.
     pub fn after_click(&mut self, store: &impl Store) -> bool {
+        let is_folder = self.sent.as_ref().is_some_and(|sent| sent.what.is_dir);
+        let counts = is_folder && self.copying && self.over != Over::Before && self.told(store);
         let untold = self.outside.untold();
-        !untold.is_empty() && self.hear_outside(store, &untold)
+        !untold.is_empty() && self.hear_outside(store, &untold) || counts
     }
 
     fn hear_outside(&mut self, store: &impl Store, ask: &[Dir]) -> bool {
@@ -699,10 +935,21 @@ impl Screen {
     }
 
     /// What the Tab key goes through, in order. The compositor gives an app's window the keys and
-    /// no element the focus, so Files keeps where Tab is, and only for what asks for a card.
+    /// no element the focus, so Files keeps where Tab is, and only for what asks for a card, for
+    /// what stops a transfer, and for the picker while it is up.
     fn stops(&self) -> Vec<Does> {
+        if let Some(places) = self.places() {
+            let back = places.open.is_some().then_some(Does::Back);
+            let rows = (0..places.rows.len()).map(Does::Into);
+            let answers = places.answers.iter().map(|answer| answer.does);
+            let more = (places.end != End::All).then_some(Does::More);
+            let places = back.into_iter().chain(rows).chain(more);
+            return places.chain(answers).collect();
+        }
         let settings = self.has_settings().then_some(Does::DriveSettings);
-        std::iter::once(Does::NewDrive).chain(settings).collect()
+        let stops = self.can_stop().then_some(Does::StopTransfer);
+        let first = std::iter::once(Does::NewDrive);
+        first.chain(settings).chain(stops).collect()
     }
 
     /// Whether a question, a menu or the list of open files is over the stops.

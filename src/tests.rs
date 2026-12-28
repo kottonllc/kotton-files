@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+mod across;
 mod drawn;
 mod drives;
 
@@ -130,6 +131,7 @@ fn drive(dir: Dir, facts: Option<Facts>) -> Drive {
         dir,
         label: "Drive".to_owned(),
         facts,
+        writes: true,
     }
 }
 
@@ -276,6 +278,28 @@ impl Store for Tree {
     fn export_copy(&self, dir: Dir, files: &[String]) -> Result<(), String> {
         self.on("export_copy", dir);
         self.ask_transfer(format!("out {files:?}"))
+    }
+
+    fn copy_to(&self, what: &At, to: &At) -> Result<(), String> {
+        self.on("copy_to", what.dir);
+        self.ask_transfer(format!(
+            "copy {} to {}",
+            what.dir.row(&what.path),
+            to.dir.row(&to.path)
+        ))
+    }
+
+    fn move_to(&self, what: &At, to: &At) -> Result<(), String> {
+        self.on("move_to", what.dir);
+        self.ask_transfer(format!(
+            "move {} to {}",
+            what.dir.row(&what.path),
+            to.dir.row(&to.path)
+        ))
+    }
+
+    fn stop_transfer(&self) -> Result<(), String> {
+        self.ask_transfer("stop".to_owned())
     }
 
     fn transfer(&self) -> Option<Transfer> {
@@ -1331,6 +1355,8 @@ fn ended(copied: u32, left: &[(&str, LeftOutReason)]) -> TransferOutcome {
         left_out_count: left.len() as u32,
         cut_short: false,
         refused: None,
+        removed: false,
+        kept_as: None,
     }
 }
 

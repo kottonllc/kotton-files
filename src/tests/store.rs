@@ -57,6 +57,7 @@ fn drive(n: u32) -> Drive {
             },
             keeper: Some(keeper.to_owned()),
         }),
+        writes: true,
     }
 }
 
@@ -117,6 +118,21 @@ impl Store for Tree {
     fn export_copy(&self, _: Dir, _: &[String]) -> Result<(), String> {
         note("export_copy");
         no()
+    }
+
+    fn copy_to(&self, _: &At, _: &At) -> Result<(), String> {
+        note("copy_to");
+        Ok(())
+    }
+
+    fn move_to(&self, _: &At, _: &At) -> Result<(), String> {
+        note("move_to");
+        Ok(())
+    }
+
+    fn stop_transfer(&self) -> Result<(), String> {
+        note("stop_transfer");
+        Ok(())
     }
 
     fn transfer(&self) -> Option<Transfer> {

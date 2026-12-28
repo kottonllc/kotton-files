@@ -49,6 +49,8 @@ pub struct Drive {
     pub label: String,
     /// `None` where Kotton cannot say now what it is.
     pub facts: Option<Facts>,
+    /// Whether Files may write in it.
+    pub writes: bool,
 }
 
 /// What a drive is called. One that Kotton cannot describe goes by its directory's label, and where
