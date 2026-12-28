@@ -15,6 +15,8 @@ pub struct Tree;
 thread_local! {
     /// How `a.txt` stands in another program, if it was asked for.
     pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
+    /// Whether an ask to open a file in another program is taken.
+    pub static TAKES: Cell<bool> = const { Cell::new(false) };
     /// What is answered of a file that was cut short.
     pub static CUT_SHORT: Cell<bool> = const { Cell::new(false) };
     /// Each call, in order, by the name it has in [`Store`].
@@ -98,6 +100,9 @@ impl Store for Tree {
 
     fn open_outside(&self, _: &At) -> Result<(), String> {
         note("open_outside");
+        if TAKES.get() {
+            return Ok(());
+        }
         no()
     }
 

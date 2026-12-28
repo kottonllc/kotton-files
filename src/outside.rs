@@ -41,6 +41,15 @@ pub fn is_opened_outside(path: &str) -> bool {
         })
 }
 
+/// Whether a file that stands so is open in another program, also while a save of it comes in.
+pub fn is_open(state: OutsideState) -> bool {
+    matches!(state, OutsideState::Open | OutsideState::Saving)
+}
+
+fn is_asking(state: OutsideState) -> bool {
+    state == OutsideState::Asking
+}
+
 /// How one file stands that was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
@@ -133,9 +142,9 @@ impl Outside {
     /// Whether a click has to ask how the files stand, since Kotton may never say it: a delete
     /// waits, or a file is open that Files asked for before it was last started.
     pub fn is_untold(&self) -> bool {
-        let is_open = |s| matches!(s, OutsideState::Open | OutsideState::Asking);
+        let is_out = |state| is_open(state) || is_asking(state);
         let mut files = self.files.iter();
-        self.pending.is_some() || files.any(|f| is_open(f.state) && !self.ours.contains(&f.at))
+        self.pending.is_some() || files.any(|f| is_out(f.state) && !self.ours.contains(&f.at))
     }
 
     /// Whether this file was asked for last, and Kotton has said nothing of it yet.
@@ -160,21 +169,21 @@ impl Outside {
     fn within<'a>(
         &'a self,
         what: &'a Entry,
-        state: OutsideState,
+        stands: fn(OutsideState) -> bool,
     ) -> impl Iterator<Item = &'a Standing> {
         let files = self.files.iter();
-        files.filter(move |file| file.state == state && what.holds(&file.at.path))
+        files.filter(move |file| stands(file.state) && what.holds(&file.at.path))
     }
 
     /// Whether what is to be deleted is open in another program, or holds a file that is.
     pub fn is_open(&self, what: &Entry) -> bool {
-        self.within(what, OutsideState::Open).next().is_some()
+        self.within(what, is_open).next().is_some()
     }
 
     /// Whether it cannot be deleted now: another delete waits, or the person is being asked about it
     /// or about a file in it. If so, that is told.
     pub fn is_held(&mut self, what: &Entry) -> bool {
-        let asking = self.within(what, OutsideState::Asking).next();
+        let asking = self.within(what, is_asking).next();
         let (path, why) = match asking.map(|file| file.at.path.clone()) {
             _ if self.pending.is_some() => (what.path.clone(), words::FIRST_DELETE),
             Some(path) => (path, words::ANSWER_FIRST),
@@ -189,7 +198,7 @@ impl Outside {
         if self.is_held(what) {
             return Ended::No;
         }
-        let files: Vec<Standing> = self.within(what, OutsideState::Open).cloned().collect();
+        let files: Vec<Standing> = self.within(what, is_open).cloned().collect();
         if files.is_empty() {
             return Ended::All;
         }
@@ -208,13 +217,13 @@ impl Outside {
     pub fn ended(&mut self) -> Option<(Entry, bool)> {
         let Pending { what, files } = self.pending.as_ref()?;
         let mut waits = false;
-        let mut is_clean = self.within(what, OutsideState::Asking).next().is_none();
+        let mut is_clean = self.within(what, is_asking).next().is_none();
         for before in files {
             let now = self.files.iter().find(|file| file.at == before.at);
             match now {
                 Some(now) if now.beside.is_some() => is_clean = false,
                 Some(now) if now.state == OutsideState::Closed => is_clean &= now.trouble.is_none(),
-                Some(now) if now.state == OutsideState::Open => {
+                Some(now) if is_open(now.state) => {
                     waits = true;
                     is_clean &= now.trouble.is_none() || now.trouble == before.trouble;
                 }
@@ -223,7 +232,7 @@ impl Outside {
         }
         // One opened since is not among those the person was told of.
         let is_asked = |file: &Standing| files.iter().any(|before| before.at == file.at);
-        is_clean &= self.within(what, OutsideState::Open).all(is_asked);
+        is_clean &= self.within(what, is_open).all(is_asked);
         if waits && is_clean {
             return None;
         }
@@ -258,7 +267,7 @@ impl Outside {
             if file.kept_before && !before.is_some_and(|before| before.kept_before) {
                 news.push(words::SAVED);
             }
-            let was_open = before.is_some_and(|before| before.state == OutsideState::Open);
+            let was_open = before.is_some_and(|before| is_open(before.state));
             let over = matches!(file.state, OutsideState::Closed | OutsideState::NotRemoved);
             // Of one that is being deleted the question has said so.
             let pending = self.pending.iter().flat_map(|pending| &pending.files);
@@ -317,7 +326,7 @@ impl Outside {
     pub fn open_now(&self) -> Vec<&At> {
         let open = self.files.iter();
         let mut open: Vec<&At> = open
-            .filter(|file| file.state == OutsideState::Open)
+            .filter(|file| is_open(file.state))
             .map(|file| &file.at)
             .collect();
         open.sort_by_key(|at| (words::last(&at.path).to_lowercase(), &at.path));

@@ -17,7 +17,7 @@ use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
 use crate::screen::{Go, Up};
-use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, OUTSIDE};
+use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, OUTSIDE, TAKES};
 use crate::view::{input, launch, mutate, state, Files};
 use crate::words;
 
@@ -158,6 +158,33 @@ fn a_row_is_marked_while_its_file_is_open_and_while_kotton_asks() {
         OUTSIDE.set(None);
         mutate(|s| _ = s.told_outside(&Tree));
     }
+}
+
+#[test]
+fn a_row_says_saving_in_place_of_its_mark_until_the_save_is_in() {
+    let sheet = window(Go::Folder(String::new()));
+    let row = row(&sheet);
+    // Files asked for it, so Kotton says each change of it to this start.
+    TAKES.set(true);
+    mutate(|s| {
+        s.press(&Tree, "a.txt");
+        s.act(&Tree, Does::OpenOutside, Instant::now);
+    });
+    TAKES.set(false);
+    let told = |state| {
+        OUTSIDE.set(state);
+        mutate(|s| _ = s.told_outside(&Tree));
+        rerender();
+        sheet.drawn()
+    };
+    assert!(!told(Some(OutsideState::Open)).contains("Saving…"));
+    let drawn = told(Some(OutsideState::Saving));
+    assert!(drawn.contains("Saving…") && !drawn.contains(words::OPEN));
+    let (read, _) = after(&sheet, dom("click", row));
+    assert!(read.is_empty(), "{read:?}");
+    let drawn = told(Some(OutsideState::Open));
+    assert!(drawn.contains(words::OPEN) && !drawn.contains("Saving…"));
+    told(None);
 }
 
 #[test]

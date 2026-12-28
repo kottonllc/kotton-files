@@ -301,6 +301,9 @@ fn Row(
                         div { class: "says", "{words::ASKING}" }
                     }
                 },
+                Some(OutsideState::Saving) => rsx! {
+                    div { class: "cell", "{words::SAVING}" }
+                },
                 Some(OutsideState::Open) => rsx! {
                     div { class: "mark", role: "img", "aria-label": words::OPEN,
                         Icon { shape: Shape::Pencil }
