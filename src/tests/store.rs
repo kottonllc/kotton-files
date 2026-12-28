@@ -2,7 +2,7 @@
 //! The files `view` is drawn over in a test, in place of the person's: `a.txt` and a folder,
 //! `Notes`. Nothing can be done to them.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use kotton_sdk::fs::{OutsideState, Transfer};
 
@@ -15,6 +15,12 @@ pub struct Tree;
 thread_local! {
     /// How `a.txt` stands in another program, if it was asked for.
     pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
+    /// What is answered of a file that was cut short.
+    pub static CUT_SHORT: Cell<bool> = const { Cell::new(false) };
+    /// How many patches were drawn.
+    pub static DRAWS: Cell<usize> = const { Cell::new(0) };
+    /// For each ask about a file cut short, how many were drawn before it.
+    pub static ASKED_AFTER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 fn no<T>() -> Result<T, String> {
@@ -95,6 +101,11 @@ impl Store for Tree {
             trouble: None,
         };
         OUTSIDE.get().map(standing).into_iter().collect()
+    }
+
+    fn outside_cut_short(&self) -> bool {
+        ASKED_AFTER.with_borrow_mut(|asks| asks.push(DRAWS.get()));
+        CUT_SHORT.replace(false)
     }
 }
 

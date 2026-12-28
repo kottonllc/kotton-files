@@ -127,6 +127,10 @@ impl Store for Tree {
         };
         files.into_iter().map(standing).collect()
     }
+
+    fn outside_cut_short(&self) -> bool {
+        fs::with_root(fs::outside_cut_short).unwrap_or(false)
+    }
 }
 
 /// Now, in seconds since the Unix epoch.

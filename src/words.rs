@@ -260,6 +260,11 @@ pub const SAVED: &str = "Saved. The earlier version is in Trash.";
 /// What is said once a file is no longer open in another program.
 pub const DONE: &str = "Later saves in the other program won’t come back.";
 
+/// What is said at the start after a lock, or Kotton quitting or stopping, closed a file that was
+/// open in another program. Kotton names no file.
+pub const CUT_SHORT: &str =
+    "A file open externally was closed when Kotton locked or stopped. Check your last save.";
+
 /// Why Kotton was not asked to open a file in another program, from what was answered to the ask.
 pub fn not_opened(answer: &str) -> &'static str {
     if refused(answer) {

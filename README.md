@@ -42,7 +42,9 @@ store: its tests run against a stand-in for one.
   says why a file was not opened or a save did not come back, that the earlier version is in Trash,
   under which other name an edit was saved where the file had changed here meanwhile, and, once it
   is closed, that later saves in the other program won't come back. Where a program still uses the
-  copy after Done editing, it says so while the file is selected.
+  copy after Done editing, it says so while the file is selected. Where a lock, or Kotton quitting
+  or stopping, closed an open file, Files says so once when it next starts, naming no file, until
+  the next click.
 - To delete a file that is open externally, or a folder that holds one, asks once and says that
   later saves won't come back. Files then ends each as Done editing does, and deletes only when
   Kotton says that every one of them is closed, with no trouble and no edit kept under another name.

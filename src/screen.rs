@@ -206,6 +206,12 @@ impl Screen {
         })
     }
 
+    /// Ask whether a file open before Files started was cut short, tell it if so, and say whether
+    /// it was. Once in a run.
+    pub fn hear_cut_short(&mut self, store: &impl Store) -> bool {
+        self.outside.hear_cut_short(store)
+    }
+
     /// Say that the person is done with a file, from the bottom of the window.
     pub fn done(&mut self, store: &impl Store, path: &str) {
         self.put_away();

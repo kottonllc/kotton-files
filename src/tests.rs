@@ -45,6 +45,10 @@ struct Tree {
     outside_asks: RefCell<Vec<String>>,
     /// How the files asked for stand. Asking changes nothing of it here either.
     outside: RefCell<Vec<Standing>>,
+    /// Whether a file open before the start was cut short, until that is asked.
+    cut_short: Cell<bool>,
+    /// How many times it was asked.
+    cut_short_asks: Cell<usize>,
 }
 
 impl Tree {
@@ -213,6 +217,11 @@ impl Store for Tree {
 
     fn outside(&self) -> Vec<Standing> {
         self.outside.borrow().clone()
+    }
+
+    fn outside_cut_short(&self) -> bool {
+        self.cut_short_asks.set(self.cut_short_asks.get() + 1);
+        self.cut_short.replace(false)
     }
 }
 
@@ -2492,5 +2501,30 @@ fn while_kotton_asks_about_a_file_it_is_not_deleted_and_nor_is_its_folder() {
             tree.outside_asks.borrow().is_empty(),
             "nothing is withdrawn"
         );
+    }
+}
+
+#[test]
+fn a_file_cut_short_is_said_once_at_the_start() {
+    for (cut_short, said) in [
+        (true, vec![words::CUT_SHORT.to_owned()]),
+        (false, Vec::new()),
+    ] {
+        let tree = tree(&["a.txt"]);
+        tree.cut_short.set(cut_short);
+        let mut screen = Screen::default();
+        screen.go(&tree, &Go::Folder(String::new()));
+        screen.look(&tree, true);
+        assert_eq!(screen.hear_cut_short(&tree), cut_short);
+        assert_eq!(lines(&screen), said);
+        // Turning to the window leaves the line, and the next click takes it away for good.
+        screen.look(&tree, false);
+        screen.told_outside(&tree);
+        assert_eq!(lines(&screen), said);
+        screen.press(&tree, "a.txt");
+        screen.look(&tree, false);
+        screen.told_outside(&tree);
+        assert!(lines(&screen).is_empty());
+        assert_eq!(tree.cut_short_asks.get(), 1);
     }
 }
