@@ -6,6 +6,7 @@ use std::rc::Rc;
 use kotton_sdk::fs::Transfer;
 
 use crate::deleted::Kept;
+use crate::drives::{Dir, Drive};
 use crate::outside::{At, Standing};
 use crate::words;
 
@@ -15,40 +16,42 @@ pub const PAGE: usize = 1024;
 /// The rows drawn at first, and by each `Show more`.
 pub const STEP: usize = 200;
 
-/// The person's files, as far as Files needs them.
+/// The person's files, as far as Files needs them. A call names the drive it is of, but
+/// for the transfer and the files cut short, which are the app's.
 pub trait Store {
+    /// The drives, in the order Kotton gives them. One that was there when this was last asked has
+    /// the [`Dir`] it had.
+    fn drives(&self) -> Vec<Drive>;
     /// The first [`PAGE`] entries of a folder, or those after one, in the order of the bytes
     /// of their names. Fewer are the last.
-    fn list(&self, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
-    /// Whether there is a folder there.
-    fn is_folder(&self, path: &str) -> bool;
-    fn delete(&self, file: &str) -> Result<(), String>;
+    fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
+    fn delete(&self, dir: Dir, file: &str) -> Result<(), String>;
     /// Delete a folder and everything in it.
-    fn delete_folder(&self, folder: &str) -> Result<(), String>;
+    fn delete_folder(&self, dir: Dir, folder: &str) -> Result<(), String>;
     /// At most `limit` of the files that were deleted and are still kept, newest first, or of
     /// those after one, by its id. Fewer are the last.
-    fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String>;
+    fn deleted(&self, dir: Dir, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String>;
     /// Put a deleted file back in the folder it was in, under its own name or another, and say
     /// whether it is. It is not where that place is taken, or where it is no longer kept.
-    fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String>;
+    fn put_back(&self, dir: Dir, id: &str, other_name: Option<&str>) -> Result<bool, String>;
     /// Delete a deleted file for good.
-    fn delete_now(&self, id: &str) -> Result<(), String>;
+    fn delete_now(&self, dir: Dir, id: &str) -> Result<(), String>;
     /// Ask that files the person picks on their computer be copied into a folder. An answer of
     /// `Ok` says that it was asked and no more.
-    fn import_into(&self, folder: &str) -> Result<(), String>;
+    fn import_into(&self, dir: Dir, folder: &str) -> Result<(), String>;
     /// Ask that copies of files be saved into a folder the person picks on their computer. An
     /// answer of `Ok` says the same.
-    fn export_copy(&self, files: &[String]) -> Result<(), String>;
-    /// How the one transfer stands, or `None` where none was asked for. One that is over is
-    /// answered until the next is asked for.
-    fn transfer(&self) -> Option<Transfer>;
+    fn export_copy(&self, dir: Dir, files: &[String]) -> Result<(), String>;
     /// Ask that a file be opened in the computer's own program for its kind. An answer of `Ok` says
     /// that it was asked and no more.
     fn open_outside(&self, at: &At) -> Result<(), String>;
     /// Say that the person is done with a file open outside.
     fn close_outside(&self, at: &At) -> Result<(), String>;
-    /// How each file stands that was asked for since Files started.
-    fn outside(&self) -> Vec<Standing>;
+    /// How each file of the drive stands that was asked for since Files started.
+    fn outside(&self, dir: Dir) -> Vec<Standing>;
+    /// How the one transfer stands, whichever drive it is of, or `None` where none was asked for.
+    /// One that is over is answered until the next is asked for.
+    fn transfer(&self) -> Option<Transfer>;
     /// Whether a file Files had open outside before it started was closed by a lock, or by Kotton
     /// quitting or stopping. `true` is answered once.
     fn outside_cut_short(&self) -> bool;
@@ -57,7 +60,7 @@ pub trait Store {
 /// One file or folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// From the top of the tree. The top itself is the empty path.
+    /// From the top of its drive. The top itself is the empty path.
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
@@ -118,9 +121,10 @@ fn sort(entries: &mut [Rc<Entry>]) {
     entries.sort_by_cached_key(|e| (!e.is_dir, e.name().to_lowercase(), e.path.clone()));
 }
 
-/// The window, open on one folder.
+/// The window, open on one folder of one drive.
 #[derive(Debug, Default)]
 pub struct Window {
+    dir: Dir,
     folder: String,
     /// What has been read of the folder: folders first, then files, each by name.
     /// Shared, so that drawing the rows again copies none of them.
@@ -142,9 +146,24 @@ pub struct Window {
 }
 
 impl Window {
-    /// Open `folder` from its beginning.
+    /// The window on a drive of which nothing is read.
+    pub fn of(dir: Dir) -> Window {
+        Window {
+            dir,
+            ..Window::default()
+        }
+    }
+
+    /// Open the top of a drive.
+    pub fn open_drive(&mut self, store: &impl Store, dir: Dir) {
+        self.dir = dir;
+        self.open(store, "");
+    }
+
+    /// Open `folder` of the open drive from its beginning.
     pub fn open(&mut self, store: &impl Store, folder: &str) {
         *self = Window {
+            dir: self.dir,
             folder: folder.to_owned(),
             unread: true,
             listings: self.listings,
@@ -196,7 +215,7 @@ impl Window {
     ) -> Result<Vec<Entry>, &'static str> {
         self.listings += 1;
         store
-            .list(&self.folder, after)
+            .list(self.dir, &self.folder, after)
             .map_err(|answer| words::not_listed(&answer))
     }
 
@@ -311,7 +330,7 @@ impl Window {
         }
     }
 
-    /// Ask whether to delete the open folder. The top of the tree is not asked about.
+    /// Ask whether to delete the open folder. The top of a drive is not asked about.
     pub fn ask_folder(&mut self) {
         if self.folder.is_empty() {
             return;
@@ -339,24 +358,32 @@ impl Window {
         let Some(file) = self.chosen.clone() else {
             return;
         };
-        if let Err(why) = self.remove(store, &file) {
+        if let Err(why) = self.remove(store, self.dir, &file) {
             self.stands = Chosen::Kept(why);
         }
     }
 
-    /// Delete a file, or a folder and everything in it, or say why it is still there. Where the
-    /// folder on show goes with it, what is shown is the one it was in.
-    pub fn remove(&mut self, store: &impl Store, what: &Entry) -> Result<(), &'static str> {
+    /// Delete a file of a drive, or a folder and everything in it, or say why it is still there.
+    /// Where the folder on show goes with it, what is shown is the one it was in.
+    pub fn remove(
+        &mut self,
+        store: &impl Store,
+        dir: Dir,
+        what: &Entry,
+    ) -> Result<(), &'static str> {
         let answer = if what.is_dir {
-            store.delete_folder(&what.path)
+            store.delete_folder(dir, &what.path)
         } else {
-            store.delete(&what.path)
+            store.delete(dir, &what.path)
         };
         let gone = match answer {
             Ok(()) => false,
             Err(answer) if words::gone(&answer) => true,
             Err(answer) => return Err(words::not_deleted(&answer, what.is_dir)),
         };
+        if dir != self.dir {
+            return Ok(());
+        }
         if what.is_dir && what.holds(&self.folder) {
             let above = what.path.rsplit_once('/').map_or("", |(above, _)| above);
             self.open(store, above);
@@ -374,13 +401,18 @@ impl Window {
         Ok(())
     }
 
+    /// The open drive.
+    pub fn dir(&self) -> Dir {
+        self.dir
+    }
+
     pub fn folder(&self) -> &str {
         &self.folder
     }
 
-    /// Each folder on the way to this one, the top first: its name and its path.
+    /// Each folder on the way from the top of the drive to this one: its name and its path.
     pub fn path(&self) -> Vec<(String, String)> {
-        let mut steps = vec![(words::TOP.to_owned(), String::new())];
+        let mut steps = Vec::new();
         let mut path = String::new();
         for name in self.folder.split('/').filter(|name| !name.is_empty()) {
             if !path.is_empty() {
@@ -390,17 +422,6 @@ impl Window {
             steps.push((name.to_owned(), path.clone()));
         }
         steps
-    }
-
-    /// Whether the top of the tree has a folder of this name, where the top is on show and was
-    /// read as far as that.
-    pub fn top_has(&self, name: &str) -> Option<bool> {
-        if !self.folder.is_empty() || self.trouble.is_some() {
-            return None;
-        }
-        let is_there = self.entries.iter().any(|e| e.is_dir && e.path == name);
-        let is_read = !self.unread || self.after.as_deref() >= Some(name);
-        (is_there || is_read).then_some(is_there)
     }
 
     /// The entries that are drawn.

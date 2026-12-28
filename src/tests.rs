@@ -1,26 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 mod drawn;
+mod drives;
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use kotton_sdk::fs::{
-    LeftOut, LeftOutReason, OutsideState, Transfer, TransferDirection, TransferOutcome,
+    KeeperKind, LeftOut, LeftOutReason, OutsideState, Transfer, TransferDirection, TransferOutcome,
     TransferState,
 };
 use kotton_sdk::look;
 
 use crate::choices::{self, Does};
 use crate::deleted::{Deleted, Kept, Picked, TRIES};
-use crate::outside::{is_opened_outside, At, Dir, Standing};
+use crate::drives::{Dir, Drive, Facts};
+use crate::outside::{is_opened_outside, At, Standing};
 use crate::screen::{Go, Screen, Up, TWICE};
 use crate::window::{Body, Chosen, End, Entry, Store, Window, PAGE, STEP};
 use crate::{style, tokens, words};
 
-/// A tree of paths, which answers as the contract says. A path ending in `/` is a folder.
+/// The first drive of each tree. What is kept on a [`Tree`] is of it.
+const FIRST: Dir = Dir(1);
+
+/// A drive with a tree of paths, which answers as the contract says, and beside it any `others`. A
+/// path ending in `/` is a folder.
 #[derive(Default)]
 struct Tree {
+    /// The drives after the first, each with its own paths and what was deleted there.
+    others: Vec<Tree>,
+    /// Which drives there are, and what Kotton says of each.
+    drives: RefCell<Vec<Drive>>,
     paths: RefCell<Vec<String>>,
     /// Answered instead, while it is set.
     broken: Cell<Option<&'static str>>,
@@ -51,15 +61,40 @@ struct Tree {
     cut_short_asks: Cell<usize>,
     /// Each call but that one, in order, by the name it has in [`Store`].
     calls: RefCell<Vec<&'static str>>,
+    /// The drive of each of those that is of one.
+    of: RefCell<Vec<(&'static str, Dir)>>,
+    /// When what is deleted next was deleted. It stays with the file's place in `kept`.
+    now: Cell<u64>,
+    times: RefCell<Vec<(String, u64)>>,
 }
 
 impl Tree {
+    /// Note a call, and find the drive it is of.
+    fn on(&self, call: &'static str, dir: Dir) -> &Tree {
+        self.calls.borrow_mut().push(call);
+        self.of.borrow_mut().push((call, dir));
+        match dir.0 {
+            0 => panic!("{call} of no drive"),
+            1 => self,
+            n => &self.others[n as usize - 2],
+        }
+    }
+
     /// Take a file out of the tree and keep it.
     fn keep(&self, path: &str) {
         self.paths.borrow_mut().retain(|p| p != path);
         let mut kept = self.kept.borrow_mut();
         let id = format!("id{}", kept.len());
+        self.times.borrow_mut().push((id.clone(), self.now.get()));
         kept.insert(0, (id, path.to_owned()));
+    }
+
+    fn deleted_at(&self, id: &str) -> u64 {
+        let times = self.times.borrow();
+        times
+            .iter()
+            .find(|(of, _)| of == id)
+            .map_or(0, |(_, at)| *at)
     }
 
     fn ask_transfer(&self, of: String) -> Result<(), String> {
@@ -81,25 +116,58 @@ impl Tree {
     }
 }
 
+/// What Kotton says of a drive that this device keeps.
+fn here(name: &str) -> Option<Facts> {
+    Some(Facts {
+        name: name.to_owned(),
+        kept_by: KeeperKind::ThisDevice,
+        keeper: Some("Desk PC".to_owned()),
+    })
+}
+
+fn drive(dir: Dir, facts: Option<Facts>) -> Drive {
+    Drive {
+        dir,
+        label: "Drive".to_owned(),
+        facts,
+    }
+}
+
 fn tree(paths: &[&str]) -> Tree {
     Tree {
         paths: RefCell::new(paths.iter().map(|p| p.to_string()).collect()),
+        drives: RefCell::new(vec![drive(FIRST, here(HOME))]),
         ..Tree::default()
     }
 }
 
+/// What the first drive is called.
+const HOME: &str = "Home";
+
+/// The window as Files starts, over the top of the first drive.
+fn started(tree: &Tree) -> Screen {
+    let mut screen = Screen::default();
+    screen.look(tree, true);
+    screen
+}
+
 impl Store for Tree {
-    fn list(&self, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
-        self.calls.borrow_mut().push("list");
-        self.asked.borrow_mut().push(after.map(str::to_owned));
-        if let Some(why) = self.broken.get() {
+    fn drives(&self) -> Vec<Drive> {
+        self.calls.borrow_mut().push("drives");
+        self.drives.borrow().clone()
+    }
+
+    fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
+        let on = self.on("list", dir);
+        on.asked.borrow_mut().push(after.map(str::to_owned));
+        if let Some(why) = on.broken.get() {
             return Err(why.to_owned());
         }
         let beneath = match folder {
             "" => String::new(),
             folder => format!("{folder}/"),
         };
-        let mut found: Vec<Entry> = self
+        let mut found: Vec<Entry> = on
             .paths
             .borrow()
             .iter()
@@ -120,45 +188,40 @@ impl Store for Tree {
         Ok(found)
     }
 
-    fn delete(&self, file: &str) -> Result<(), String> {
-        self.calls.borrow_mut().push("delete");
-        if let Some(why) = self.broken.get() {
+    fn delete(&self, dir: Dir, file: &str) -> Result<(), String> {
+        let on = self.on("delete", dir);
+        if let Some(why) = on.broken.get() {
             return Err(why.to_owned());
         }
-        self.keep(file);
+        on.keep(file);
         Ok(())
     }
 
-    fn is_folder(&self, path: &str) -> bool {
-        self.calls.borrow_mut().push("is_folder");
-        self.broken.get().is_none() && self.paths.borrow().contains(&format!("{path}/"))
-    }
-
-    fn delete_folder(&self, folder: &str) -> Result<(), String> {
-        self.calls.borrow_mut().push("delete_folder");
-        if let Some(why) = self.broken.get() {
+    fn delete_folder(&self, dir: Dir, folder: &str) -> Result<(), String> {
+        let on = self.on("delete_folder", dir);
+        if let Some(why) = on.broken.get() {
             return Err(why.to_owned());
         }
         let beneath = format!("{folder}/");
-        let all = self.paths.borrow().clone();
+        let all = on.paths.borrow().clone();
         for path in all.iter().filter(|p| p.starts_with(&beneath)) {
             if path.ends_with('/') {
-                self.paths.borrow_mut().retain(|p| p != path);
+                on.paths.borrow_mut().retain(|p| p != path);
             } else {
-                self.keep(path);
+                on.keep(path);
             }
         }
         Ok(())
     }
 
-    fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
-        self.calls.borrow_mut().push("deleted");
-        self.may()?;
-        self.pages.set(self.pages.get() + 1);
-        if let Some(why) = self.unlisted.get() {
+    fn deleted(&self, dir: Dir, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
+        let on = self.on("deleted", dir);
+        on.may()?;
+        on.pages.set(on.pages.get() + 1);
+        if let Some(why) = on.unlisted.get() {
             return Err(why.to_owned());
         }
-        let kept = self.kept.borrow();
+        let kept = on.kept.borrow();
         let from = match after {
             Some(after) => 1 + kept.iter().position(|k| k.0 == after).ok_or("not found")?,
             None => 0,
@@ -166,19 +229,20 @@ impl Store for Tree {
         let page = kept[from..].iter().take(limit);
         Ok(page
             .map(|(id, path)| Kept {
+                dir,
                 id: id.clone(),
                 path: path.clone(),
                 size: 5,
-                deleted: 0,
+                deleted: on.deleted_at(id),
                 expires: 0,
             })
             .collect())
     }
 
-    fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String> {
-        self.calls.borrow_mut().push("put_back");
-        self.may()?;
-        let mut kept = self.kept.borrow_mut();
+    fn put_back(&self, dir: Dir, id: &str, other_name: Option<&str>) -> Result<bool, String> {
+        let on = self.on("put_back", dir);
+        on.may()?;
+        let mut kept = on.kept.borrow_mut();
         let Some(at) = kept.iter().position(|k| k.0 == id) else {
             return Ok(false);
         };
@@ -188,7 +252,7 @@ impl Store for Tree {
             (Some(other), None) => other.to_owned(),
             (Some(other), Some((folder, _))) => format!("{folder}/{other}"),
         };
-        let mut paths = self.paths.borrow_mut();
+        let mut paths = on.paths.borrow_mut();
         if paths.contains(&path) || paths.contains(&format!("{path}/")) {
             return Ok(false);
         }
@@ -197,20 +261,20 @@ impl Store for Tree {
         Ok(true)
     }
 
-    fn delete_now(&self, id: &str) -> Result<(), String> {
-        self.calls.borrow_mut().push("delete_now");
-        self.may()?;
-        self.kept.borrow_mut().retain(|k| k.0 != id);
+    fn delete_now(&self, dir: Dir, id: &str) -> Result<(), String> {
+        let on = self.on("delete_now", dir);
+        on.may()?;
+        on.kept.borrow_mut().retain(|k| k.0 != id);
         Ok(())
     }
 
-    fn import_into(&self, folder: &str) -> Result<(), String> {
-        self.calls.borrow_mut().push("import_into");
+    fn import_into(&self, dir: Dir, folder: &str) -> Result<(), String> {
+        self.on("import_into", dir);
         self.ask_transfer(format!("into {folder:?}"))
     }
 
-    fn export_copy(&self, files: &[String]) -> Result<(), String> {
-        self.calls.borrow_mut().push("export_copy");
+    fn export_copy(&self, dir: Dir, files: &[String]) -> Result<(), String> {
+        self.on("export_copy", dir);
         self.ask_transfer(format!("out {files:?}"))
     }
 
@@ -220,18 +284,19 @@ impl Store for Tree {
     }
 
     fn open_outside(&self, at: &At) -> Result<(), String> {
-        self.calls.borrow_mut().push("open_outside");
+        self.on("open_outside", at.dir);
         self.ask_outside(format!("open {}", at.path))
     }
 
     fn close_outside(&self, at: &At) -> Result<(), String> {
-        self.calls.borrow_mut().push("close_outside");
+        self.on("close_outside", at.dir);
         self.ask_outside(format!("done {}", at.path))
     }
 
-    fn outside(&self) -> Vec<Standing> {
-        self.calls.borrow_mut().push("outside");
-        self.outside.borrow().clone()
+    fn outside(&self, dir: Dir) -> Vec<Standing> {
+        self.on("outside", dir);
+        let files = self.outside.borrow();
+        files.iter().filter(|f| f.at.dir == dir).cloned().collect()
     }
 
     fn outside_cut_short(&self) -> bool {
@@ -241,7 +306,7 @@ impl Store for Tree {
 }
 
 fn opened(tree: &Tree, folder: &str) -> Window {
-    let mut window = Window::default();
+    let mut window = Window::of(FIRST);
     window.open(tree, folder);
     window
 }
@@ -268,14 +333,7 @@ fn a_folder_opens_and_each_part_of_the_path_leads_back() {
     assert_eq!(names(&window), ["sea.jpg"]);
     let path = window.path();
     let path: Vec<_> = path.iter().map(|(n, p)| (n.as_str(), p.as_str())).collect();
-    assert_eq!(
-        path,
-        [
-            (words::TOP, ""),
-            ("Photos", "Photos"),
-            ("Trip", "Photos/Trip")
-        ]
-    );
+    assert_eq!(path, [("Photos", "Photos"), ("Trip", "Photos/Trip")]);
     window.open(&tree, "Photos");
     assert_eq!(names(&window), ["Trip"]);
 }
@@ -749,7 +807,7 @@ fn each_question_says_what_comes_of_a_yes() {
 #[test]
 fn a_long_place_shows_its_last_folder() {
     for (place, said) in [
-        (words::TOP, words::TOP),
+        ("", ""),
         ("Documents", "Documents"),
         ("Photos/2026", "Photos/2026"),
         ("Photos/Trip to the sea", "…/Trip to the…"),
@@ -823,63 +881,47 @@ fn a_folder_is_deleted_in_one_step_and_the_one_above_it_opens() {
     assert_eq!(tree.kept.borrow().len(), 2);
 }
 
-fn sidebar(screen: &Screen) -> Vec<(&str, bool)> {
+fn sidebar(screen: &Screen) -> Vec<(String, bool)> {
     let rows = screen.sidebar().into_iter();
-    rows.map(|(name, _, here)| (name, here)).collect()
+    rows.map(|side| (side.name, side.here)).collect()
+}
+
+fn row(name: &str, is_here: bool) -> (String, bool) {
+    (name.to_owned(), is_here)
 }
 
 #[test]
-fn the_sidebar_has_what_is_there_and_marks_where_the_person_is() {
-    let tree = tree(&["Notes/", "Photos/", "Photos/Trip/", "Documents"]);
-    let mut screen = Screen::default();
-    let go = |screen: &mut Screen, to: &str| screen.go(&tree, &Go::Folder(to.to_owned()));
-    go(&mut screen, "");
-    screen.look(&tree, true);
-    assert_eq!(
-        sidebar(&screen),
-        [
-            (words::TOP, true),
-            ("Photos", false),
-            (words::DELETED, false)
-        ],
-        "a file called Documents is no folder"
-    );
+fn the_sidebar_marks_where_the_person_is_and_has_no_row_for_a_folder() {
+    let tree = tree(&["Documents/", "Photos/", "Photos/Trip/"]);
+    let mut screen = started(&tree);
+    let rows = |home, trash| [row(HOME, home), row(words::DELETED, trash)];
+    assert_eq!(sidebar(&screen), rows(true, false));
     assert!(!screen.look(&tree, false), "nothing had changed");
-
-    go(&mut screen, "Photos/Trip");
-    assert_eq!(sidebar(&screen)[1], ("Photos", true));
-    assert!(!sidebar(&screen)[0].1);
-    go(&mut screen, "Notes");
-    assert_eq!(sidebar(&screen)[0], (words::TOP, true));
+    screen.go(&tree, &Go::Folder("Photos/Trip".to_owned()));
+    assert_eq!(sidebar(&screen), rows(true, false));
+    let path: Vec<_> = screen.path().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(path, [HOME, "Photos", "Trip"]);
+    assert_eq!(screen.path()[0].1, Go::Drive(FIRST));
 
     screen.go(&tree, &Go::Deleted);
-    assert_eq!(sidebar(&screen)[2], (words::DELETED, true));
-    assert!(!sidebar(&screen)[0].1);
-    assert_eq!(screen.path().last().unwrap().1, Go::Deleted);
-
-    tree.paths.borrow_mut().retain(|p| !p.starts_with("Photos"));
-    assert!(screen.look(&tree, false));
-    assert_eq!(sidebar(&screen).len(), 2);
+    assert_eq!(sidebar(&screen), rows(false, true));
+    let trash = (words::DELETED.to_owned(), Go::Deleted);
+    assert_eq!(screen.path(), [trash]);
 }
 
 #[test]
 fn recently_deleted_is_there_only_for_who_may_see_it() {
     let tree = tree(&["a.txt"]);
     tree.partial.set(true);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
-    screen.look(&tree, true);
-    assert_eq!(sidebar(&screen), [(words::TOP, true)]);
-    assert!(!screen.offers_deleted());
+    let mut screen = started(&tree);
+    assert_eq!(sidebar(&screen), [row(HOME, true)]);
 
     tree.partial.set(false);
     assert!(screen.look(&tree, false));
     assert_eq!(sidebar(&screen).len(), 2);
-    assert!(screen.offers_deleted());
 
     // An ask that fails says nothing of what may be asked.
     screen.go(&tree, &Go::Deleted);
-    assert!(!screen.offers_deleted(), "the person is there");
     tree.broken.set(Some("the host could not do this"));
     screen.look(&tree, false);
     assert_eq!(sidebar(&screen).len(), 2);
@@ -892,14 +934,14 @@ fn recently_deleted_is_there_only_for_who_may_see_it() {
     tree.partial.set(true);
     assert!(screen.look(&tree, false));
     assert!(screen.deleted.is_none());
-    assert_eq!(sidebar(&screen), [(words::TOP, true)]);
+    assert_eq!(sidebar(&screen), [row(HOME, true)]);
     assert_eq!(names(&screen.window), ["a.txt"]);
 }
 
 #[test]
 fn a_click_that_listed_is_known_from_one_that_did_not() {
     let tree = tree(&["a.txt"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     let mut last = screen.listings();
     let top = Go::Folder(String::new());
     for to in [&top, &Go::Deleted, &Go::Deleted, &top, &top] {
@@ -912,13 +954,13 @@ fn a_click_that_listed_is_known_from_one_that_did_not() {
 }
 
 fn kept(paths: &[&str], deleted: &[&str]) -> (Tree, Deleted) {
-    let tree = Tree::default();
+    let tree = tree(&[]);
     for path in deleted.iter().rev() {
         tree.keep(path);
     }
     let there = paths.iter().map(|p| p.to_string());
     tree.paths.borrow_mut().extend(there);
-    let list = Deleted::open(&tree);
+    let list = Deleted::open(&tree, vec![FIRST]);
     (tree, list)
 }
 
@@ -927,9 +969,9 @@ fn places(deleted: &Deleted) -> Vec<&str> {
 }
 
 fn press(deleted: &mut Deleted, path: &str) {
-    let id = deleted.rows().iter().find(|f| f.path == path).unwrap();
-    let id = id.id.clone();
-    deleted.press(&id);
+    let file = deleted.rows().iter().find(|f| f.path == path).unwrap();
+    let row = file.row();
+    deleted.press(&row);
 }
 
 #[test]
@@ -939,7 +981,7 @@ fn a_deleted_file_goes_back_where_it_was() {
     let file = &deleted.rows()[0];
     assert_eq!((file.name(), file.place()), ("b.txt", "Notes"));
     let file = &deleted.rows()[1];
-    assert_eq!((file.name(), file.place()), ("a.txt", words::TOP));
+    assert_eq!((file.name(), file.place()), ("a.txt", ""));
     assert_eq!(deleted.picked(), None);
 
     press(&mut deleted, "Notes/b.txt");
@@ -1023,14 +1065,14 @@ fn only_a_file_found_in_the_list_again_is_said_to_have_its_place_taken() {
 #[test]
 fn what_is_in_the_way_is_said_of_the_file_and_of_its_folder() {
     let (tree, mut deleted) = kept(&["Notes"], &["Notes/b.txt", "a.txt"]);
-    let said = |file: &Kept| words::taken(file).0;
+    let said = |file: &Kept| words::taken(file, HOME).0;
     assert_eq!(
         said(&deleted.rows()[0]),
         "“b.txt” can’t go back to “Notes”: something else is there now."
     );
     assert_eq!(
         said(&deleted.rows()[1]),
-        "“a.txt” can’t go back to “Your files”: something else is there now."
+        "“a.txt” can’t go back to “Home”: something else is there now."
     );
     press(&mut deleted, "a.txt");
     tree.paths.borrow_mut().push("a.txt".to_owned());
@@ -1045,7 +1087,7 @@ fn questions() -> Vec<(Tree, Screen, Does, Does)> {
         let tree = tree(&there);
         tree.keep("a.txt");
         tree.paths.borrow_mut().push("a.txt".to_owned());
-        let mut screen = Screen::default();
+        let mut screen = started(&tree);
         screen.go(&tree, &to);
         screen.look(&tree, true);
         match &mut screen.deleted {
@@ -1133,7 +1175,7 @@ fn every_question_begins_with_cancel_and_ends_in_its_yes() {
 #[test]
 fn a_button_acts_on_what_the_window_shows() {
     let tree = tree(&["a.txt"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     // Each time it is asked, a second later.
     let time = Cell::new(Instant::now());
     let clock = || {
@@ -1285,7 +1327,7 @@ fn ended(copied: u32, left: &[(&str, LeftOutReason)]) -> TransferOutcome {
 /// A folder of the person's with one file in it, on show with that file selected.
 fn notes() -> (Tree, Screen) {
     let tree = tree(&["Notes/", "Notes/a.txt"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     screen.go(&tree, &Go::Folder("Notes".to_owned()));
     screen.press(&tree, "Notes/a.txt");
     screen.look(&tree, true);
@@ -1652,9 +1694,7 @@ fn a_transfer_cut_short_is_said_when_files_next_starts() {
             }),
         });
         // As the app starts.
-        let mut screen = Screen::default();
-        screen.go(&tree, &Go::Folder(String::new()));
-        screen.look(&tree, true);
+        let mut screen = started(&tree);
         assert_eq!(said(&screen), trouble(words));
         screen.press(&tree, "a.txt");
         screen.look(&tree, false);
@@ -1751,7 +1791,7 @@ fn stand_outside_quietly(tree: &Tree, files: &[(&str, OutsideState, Option<&str>
 
 fn at(path: &str) -> At {
     At {
-        dir: Dir::Root,
+        dir: FIRST,
         path: path.to_owned(),
     }
 }
@@ -1776,6 +1816,8 @@ fn lines(screen: &Screen) -> Vec<String> {
 }
 
 const A: &str = "Notes/a.txt";
+/// The row in Trash of the first file deleted.
+const ID0: &str = "1:id0";
 const OPENS: [&str; 3] = ["Open externally…", "Export…", "Delete"];
 const DONE: [&str; 3] = ["Done editing", "Export…", "Delete"];
 
@@ -1998,8 +2040,7 @@ fn the_folder_and_trash_are_listed_again_when_a_file_is_closed() {
 #[test]
 fn a_file_open_when_files_starts_is_marked() {
     let tree = tree(&["a.txt"]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     tree.outside.borrow_mut().push(Standing {
         at: at("a.txt"),
         state: OutsideState::Open,
@@ -2080,14 +2121,13 @@ fn each_row_has_the_menu_of_what_it_is() {
     tree.keep(A);
     screen.go(&tree, &Go::Deleted);
     let trash = vec!["Put back", "Delete"];
-    assert_eq!(menu(&mut screen, "id0"), (trash, delete));
+    assert_eq!(menu(&mut screen, ID0), (trash, delete));
 }
 
 #[test]
 fn a_menu_selects_its_file_and_one_is_up_at_a_time() {
     let tree = tree(&["a.txt", "b.txt", "Notes/"]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     let chosen = |screen: &Screen| {
         let chosen = screen.window.chosen();
         chosen.map(|(entry, _)| entry.path.clone())
@@ -2119,7 +2159,7 @@ fn a_menu_selects_its_file_and_one_is_up_at_a_time() {
 #[test]
 fn an_item_of_a_menu_acts_on_its_row_and_takes_the_menu_away() {
     let tree = tree(&["a.txt", "Notes/", "Notes/b.txt", "Notes/c.txt"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     let start = Instant::now();
     let later = || start + Duration::from_secs(1);
     screen.go(&tree, &Go::Folder(String::new()));
@@ -2145,13 +2185,13 @@ fn an_item_of_a_menu_acts_on_its_row_and_takes_the_menu_away() {
     assert_eq!(tree.kept.borrow().len(), 2);
 
     screen.go(&tree, &Go::Deleted);
-    menu(&mut screen, "id0");
+    menu(&mut screen, ID0);
     screen.act(&tree, Does::Ask, || start);
     let question = screen.question().unwrap();
     assert!(question.asks.ends_with(" now?"));
     assert_eq!(question.says, "This can’t be undone.");
     assert!(screen.escape() && !asked(&screen));
-    menu(&mut screen, "id0");
+    menu(&mut screen, ID0);
     click(&tree, &mut screen, Does::PutBack);
     assert_eq!(tree.kept.borrow().len(), 1);
 }
@@ -2202,14 +2242,14 @@ fn one_file_open_is_named_and_two_are_counted_and_listed() {
     // Wherever the person is.
     screen.go(&tree, &Go::Deleted);
     assert_eq!(lines(&screen), ["a.txt is open externally *"]);
-    screen.done(&tree, A);
+    screen.done(&tree, &at(A));
     assert_eq!(*tree.outside_asks.borrow(), ["done Notes/a.txt"]);
 
     let both = [(B, OutsideState::Open, None), (A, OutsideState::Open, None)];
     stand_outside(&tree, &mut screen, &both);
     let foot = screen.foot();
     assert!(foot.lines.is_empty());
-    assert_eq!(foot.open, [A, B]);
+    assert_eq!(foot.open, [at(A), at(B)]);
     assert_eq!(
         words::open_count(foot.open.len()),
         "2 files open externally"
@@ -2218,7 +2258,7 @@ fn one_file_open_is_named_and_two_are_counted_and_listed() {
     assert_eq!(screen.up(), Some(&Up::Open));
     assert!(screen.escape());
     screen.show_open();
-    screen.done(&tree, B);
+    screen.done(&tree, &at(B));
     assert_eq!(
         tree.outside_asks.borrow().last().unwrap(),
         "done Notes/b.txt"
@@ -2323,8 +2363,7 @@ fn deleting_a_folder_ends_each_open_file_in_it_first() {
         "Notes/In/b.txt",
         "Notes.txt",
     ]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     let (inner, other) = ("Notes/In/b.txt", "Notes.txt");
     let stand = |screen: &mut Screen, first, second| {
         let all = [
@@ -2383,7 +2422,7 @@ fn ends_as(before: Option<&str>, after: &[(OutsideState, Option<&str>, Option<&s
     assert!(tree.kept.borrow().is_empty());
 
     // Closed later, it is not deleted for having been asked about.
-    screen.done(&tree, A);
+    screen.done(&tree, &at(A));
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
     screen.look(&tree, false);
     assert!(tree.kept.borrow().is_empty());
@@ -2442,7 +2481,7 @@ fn a_file_with_a_save_coming_in_is_an_open_one() {
     // Its end is said, and it is counted with the others that are open.
     let (tree, mut screen) = notes();
     stand_outside(&tree, &mut screen, &[(A, Saving, None), (B, Open, None)]);
-    assert_eq!(screen.foot().open, [A, B]);
+    assert_eq!(screen.foot().open, [at(A), at(B)]);
     stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
     assert_eq!(news(&screen), [("a.txt", words::DONE)]);
 }
@@ -2465,7 +2504,7 @@ fn a_file_whose_end_is_refused_is_not_deleted() {
 fn a_folder_with_one_file_that_does_not_end_is_not_deleted() {
     use OutsideState::{Closed, Open};
     let tree = tree(&["Notes/", A, B]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     screen.go(&tree, &Go::Folder("Notes".to_owned()));
     stand_outside(&tree, &mut screen, &[(A, Open, None), (B, Open, None)]);
     say_yes(&tree, &mut screen, Does::AskFolder);
@@ -2508,8 +2547,7 @@ fn one_delete_waits_at_a_time() {
 #[test]
 fn a_question_about_a_folder_closes_when_its_row_goes() {
     let tree = tree(&["Notes/", "a.txt"]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     menu(&mut screen, "Notes");
     click(&tree, &mut screen, Does::Ask);
     assert!(asked(&screen));
@@ -2570,9 +2608,7 @@ fn a_file_cut_short_is_said_once_at_the_start() {
     ] {
         let tree = tree(&["a.txt"]);
         tree.cut_short.set(cut_short);
-        let mut screen = Screen::default();
-        screen.go(&tree, &Go::Folder(String::new()));
-        screen.look(&tree, true);
+        let mut screen = started(&tree);
         assert_eq!(screen.hear_cut_short(&tree), cut_short);
         assert_eq!(lines(&screen), said);
         // Turning to the window leaves the line, and the next click takes it away for good.
@@ -2597,7 +2633,7 @@ fn calls(tree: &Tree, does: impl FnOnce()) -> Vec<&'static str> {
 #[test]
 fn each_action_reads_only_what_it_changes() {
     let tree = tree(&["Notes/", A, B, "Notes/In/", "c.txt"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     let s = &mut screen;
     let top = Go::Folder(String::new());
     let (start, later) = (Instant::now(), Instant::now() + Duration::from_secs(1));
@@ -2640,7 +2676,7 @@ fn each_action_reads_only_what_it_changes() {
     assert_eq!(delete, ["delete_folder", "list"]);
 
     s.go(&tree, &Go::Deleted);
-    let id = s.deleted.as_ref().unwrap().rows()[0].id.clone();
+    let id = s.deleted.as_ref().unwrap().rows()[0].row();
     s.click(&tree, &id, || start);
     let mut act = |does| calls(&tree, || s.act(&tree, does, || later));
     assert_eq!(act(Does::PutBack), ["put_back"]);
@@ -2718,7 +2754,7 @@ fn a_double_click_on_a_file_asks_once_to_open_it() {
 #[test]
 fn only_two_clicks_on_one_file_are_a_double_click() {
     let tree = tree(&["Notes/", A, B, "Notes/In/"]);
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     let now = Instant::now();
     screen.go(&tree, &Go::Folder("Notes".to_owned()));
     screen.click(&tree, A, || now);
@@ -2730,8 +2766,8 @@ fn only_two_clicks_on_one_file_are_a_double_click() {
 
     tree.keep(A);
     screen.go(&tree, &Go::Deleted);
-    screen.click(&tree, "id0", || now);
-    screen.click(&tree, "id0", || now);
+    screen.click(&tree, ID0, || now);
+    screen.click(&tree, ID0, || now);
     assert!(tree.outside_asks.borrow().is_empty(), "not in Trash");
 
     screen.go(&tree, &Go::Folder("Notes".to_owned()));
@@ -2746,8 +2782,7 @@ fn only_two_clicks_on_one_file_are_a_double_click() {
 #[test]
 fn only_a_kind_that_is_opened_externally_is_offered_for_it() {
     let tree = tree(&["a.docx", "script.bat"]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     let delete = vec!["Delete"];
     assert_eq!(
         menu(&mut screen, "a.docx"),
@@ -2762,8 +2797,7 @@ fn only_a_kind_that_is_opened_externally_is_offered_for_it() {
 #[test]
 fn a_double_click_on_a_kind_that_is_refused_says_so_without_asking_kotton() {
     let tree = tree(&["a.docx", "script.bat"]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     let now = Instant::now();
     let made = calls(&tree, || {
         screen.click(&tree, "script.bat", || now);
@@ -2800,7 +2834,7 @@ fn a_waiting_delete_is_dropped_when_a_file_of_it_is_opened_again() {
     for (file, answer, is_deleted) in [(B, None, false), (B, refusal, true), ("c.txt", None, true)]
     {
         let tree = tree(&["Notes/", A, B, "c.txt"]);
-        let mut screen = Screen::default();
+        let mut screen = started(&tree);
         screen.go(&tree, &Go::Folder("Notes".to_owned()));
         stand_outside(&tree, &mut screen, &[(A, Open, None)]);
         say_yes(&tree, &mut screen, Does::AskFolder);
@@ -2817,39 +2851,21 @@ fn a_waiting_delete_is_dropped_when_a_file_of_it_is_opened_again() {
 }
 
 #[test]
-fn the_sidebar_follows_what_the_window_reads() {
-    let tree = tree(&["Documents/", "Documents/a.txt", "b.txt"]);
-    let mut screen = Screen::default();
-    let top = Go::Folder(String::new());
-    let start = Instant::now();
-    screen.go(&tree, &top);
-    screen.look(&tree, true);
-    assert_eq!(sidebar(&screen).len(), 3);
-    screen.menu("Documents", 0.0);
-    say_yes(&tree, &mut screen, Does::Ask);
-    assert_eq!(sidebar(&screen).len(), 2, "it was deleted");
-
-    screen.go(&tree, &Go::Deleted);
-    screen.press(&tree, "id0");
-    screen.act(&tree, Does::PutBack, || start);
-    assert_eq!(sidebar(&screen).len(), 3, "it was put back");
-    tree.paths.borrow_mut().push("Photos/".to_owned());
-    tree.paths.borrow_mut().push("Documents/".to_owned());
-    screen.go(&tree, &top);
-    assert_eq!(sidebar(&screen).len(), 4, "another device made one");
-
-    // One that says it may not see Trash loses the way there.
+fn trash_that_says_it_may_not_be_seen_loses_its_row() {
+    let tree = tree(&["a.txt"]);
+    let mut screen = started(&tree);
+    assert_eq!(sidebar(&screen).len(), 2);
     tree.partial.set(true);
     screen.go(&tree, &Go::Deleted);
     assert!(screen.deleted.is_none());
-    assert_eq!(sidebar(&screen).len(), 3);
+    assert_eq!(sidebar(&screen), [row(HOME, true)]);
 }
 
 #[test]
 fn whether_trash_is_there_is_asked_again_only_after_an_ask_that_failed() {
     let tree = tree(&["a.txt"]);
     tree.unlisted.set(Some("the host could not do this"));
-    let mut screen = Screen::default();
+    let mut screen = started(&tree);
     let top = Go::Folder(String::new());
     screen.go(&tree, &top);
     screen.look(&tree, true);
@@ -2897,7 +2913,7 @@ fn a_file_opened_before_files_started_is_asked_about_at_each_click() {
     let (tree, mut screen) = notes();
     stand_outside_quietly(&tree, &[(A, Open, None)]);
     screen.look(&tree, true);
-    screen.done(&tree, A);
+    screen.done(&tree, &at(A));
     stand_outside_quietly(&tree, &[(A, Closed, None)]);
     assert!(screen.after_click(&tree));
     assert_eq!(news(&screen), [("a.txt", words::DONE)]);
@@ -2920,8 +2936,7 @@ fn a_file_this_start_opened_is_asked_about_at_a_click_only_while_a_delete_waits(
 #[test]
 fn a_double_click_on_a_folder_opens_that_one_alone() {
     let tree = tree(&["Notes/", "Notes/In/", A]);
-    let mut screen = Screen::default();
-    screen.go(&tree, &Go::Folder(String::new()));
+    let mut screen = started(&tree);
     let start = Instant::now();
     // Each listing takes two seconds.
     let lists = || tree.calls.borrow().iter().filter(|c| **c == "list").count() as u32;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The whole window: the sidebar, and beside it a folder or Trash.
+//! The whole window: the sidebar, and beside it a folder of a drive or Trash.
 
 use std::time::{Duration, Instant};
 
@@ -7,20 +7,20 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::outside::{is_open, is_opened_outside, At, Dir, Ended, Heard, Outside};
+use crate::drives::{self, Dir, Drive};
+use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
 use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
 
 /// Somewhere a click can lead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Go {
-    /// A folder, by its path. The top of the tree is the empty path.
+    /// The top of a drive.
+    Drive(Dir),
+    /// A folder of the open drive, by its path. The top is the empty path.
     Folder(String),
     Deleted,
 }
-
-/// The folders at the top of the tree that have a row in the sidebar while they are there.
-pub const PLACES: [&str; 2] = ["Documents", "Photos"];
 
 /// How soon after a click on a row another on the same one makes a double click.
 pub const TWICE: Duration = Duration::from_millis(500);
@@ -41,8 +41,8 @@ enum Over {
 /// What a click elsewhere takes away. There is one at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Up {
-    /// The menu of a row, by its path or its deleted file's id, and how far down the window the
-    /// pointer was, in logical pixels.
+    /// The menu of a row, by its path or its deleted file's [`row`](crate::deleted::Kept::row),
+    /// and how far down the window the pointer was, in logical pixels.
     Menu(String, f64),
     /// The list of the files open in another program.
     Open,
@@ -63,7 +63,20 @@ pub struct Foot {
     /// Each line, and whether it offers Done editing for the file it is about.
     pub lines: Vec<(Line, bool)>,
     /// Where each file open in another program is, where there is more than one.
-    pub open: Vec<String>,
+    pub open: Vec<At>,
+}
+
+/// A row of the sidebar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
+    pub name: String,
+    /// Who keeps the drive, where that is told.
+    pub says: Option<String>,
+    /// Whether that is another than this device.
+    pub away: bool,
+    pub to: Go,
+    /// Whether the window is there.
+    pub here: bool,
 }
 
 impl Foot {
@@ -78,8 +91,8 @@ pub struct Screen {
     pub window: Window,
     /// Trash, while it is what the window shows.
     pub deleted: Option<Deleted>,
-    /// Which of [`PLACES`] are there.
-    places: [bool; PLACES.len()],
+    /// The person's drives, in the order Kotton gives them.
+    drives: Vec<Drive>,
     /// Whether this app may see what was deleted.
     sees_deleted: bool,
     /// Whether the last ask about that failed, and said neither.
@@ -93,6 +106,8 @@ pub struct Screen {
     /// Whether files are being copied.
     copying: bool,
     over: Over,
+    /// The drive that the last transfer was asked for in, by this start.
+    asked_in: Option<Dir>,
     /// The files open in another program.
     outside: Outside,
     up: Option<Up>,
@@ -112,39 +127,84 @@ impl Screen {
     fn show(&mut self, store: &impl Store, to: &Go) {
         self.left += self.deleted.take().map_or(0, |deleted| deleted.listings());
         match to {
+            Go::Drive(dir) => self.window.open_drive(store, *dir),
             Go::Folder(folder) => self.window.open(store, folder),
-            Go::Deleted => self.deleted = Some(Deleted::open(store)),
+            Go::Deleted => self.deleted = Some(Deleted::open(store, self.dirs())),
         }
         self.settle(store);
     }
 
-    /// Take what the sidebar shows from what the window has just read, and leave Trash where this
-    /// app may no longer see it. Says whether any of it changed.
-    fn settle(&mut self, store: &impl Store) -> bool {
-        if self.deleted.as_ref().is_some_and(Deleted::is_refused) {
-            self.sees_deleted = false;
-            self.show(store, &Go::Folder(String::new()));
-            return true;
-        }
-        // What is behind Trash is as it was when the person went there.
-        if self.deleted.is_some() {
-            return false;
-        }
-        let was = self.places;
-        for (place, is_there) in PLACES.into_iter().zip(&mut self.places) {
-            *is_there = self.window.top_has(place).unwrap_or(*is_there);
-        }
-        self.places != was
+    fn dirs(&self) -> Vec<Dir> {
+        self.drives.iter().map(|drive| drive.dir).collect()
     }
 
-    /// Ask whether this app may see what was deleted.
+    /// Read which drives there are and what each is, and say whether that changed. The open drive
+    /// stays open while it is there, and where it is not the first is shown.
+    fn read_drives(&mut self, store: &impl Store) -> bool {
+        let drives = store.drives();
+        if drives == self.drives {
+            return false;
+        }
+        self.drives = drives;
+        let dirs = self.dirs();
+        if !dirs.contains(&self.window.dir()) {
+            self.left += self.window.listings();
+            self.window = Window::of(dirs.first().copied().unwrap_or_default());
+            if self.deleted.is_none() {
+                (self.up, self.clicked) = (None, None);
+                if !dirs.is_empty() {
+                    self.window.open(store, "");
+                }
+            }
+        }
+        if let Some(deleted) = &mut self.deleted {
+            deleted.set_drives(dirs);
+        }
+        true
+    }
+
+    /// Kotton said that the drives changed. Read them, and Trash where that is what the window
+    /// shows. Says whether any of it changed.
+    pub fn told_drives(&mut self, store: &impl Store) -> bool {
+        if !self.read_drives(store) {
+            return false;
+        }
+        // A file of a drive that is gone is no longer told of.
+        self.hear_outside(store, &[]);
+        self.ask_deleted(store);
+        if self.deleted.is_some() {
+            self.read_again(store);
+        }
+        true
+    }
+
+    /// Leave Trash where this app may no longer see it, and say whether it was left.
+    fn settle(&mut self, store: &impl Store) -> bool {
+        let is_refused = self.deleted.as_ref().is_some_and(Deleted::is_refused);
+        if is_refused {
+            self.sees_deleted = false;
+            self.show(store, &Go::Folder(String::new()));
+        }
+        is_refused
+    }
+
+    /// Ask whether this app may see what was deleted, of the drives in turn until one says so.
     fn ask_deleted(&mut self, store: &impl Store) {
-        let answer = store.deleted(None, 1);
-        let is_refused = matches!(&answer, Err(why) if words::refused(why));
-        // That it could not be asked now says nothing of whether it may be.
-        self.unsure = answer.is_err() && !is_refused;
+        let mut sees = self.drives.is_empty();
+        self.unsure = false;
+        for drive in &self.drives {
+            match store.deleted(drive.dir, None, 1) {
+                Ok(_) => {
+                    sees = true;
+                    break;
+                }
+                // That it could not be asked now says nothing of whether it may be.
+                Err(why) => self.unsure |= !words::refused(&why),
+            }
+        }
+        self.unsure &= !sees;
         if !self.unsure {
-            self.sees_deleted = !is_refused;
+            self.sees_deleted = sees;
         }
     }
 
@@ -163,12 +223,12 @@ impl Screen {
         self.press(store, row);
         if !is_twice {
             self.clicked = Some((row.to_owned(), clock()));
-        } else if !self.outside.is_asked(&at(row)) {
+        } else if !self.outside.is_asked(&self.at(row)) {
             self.act_outside(store, Does::OpenOutside);
         }
     }
 
-    /// Select a row by its path, or a deleted file by its id, or open a folder.
+    /// Select a row by its path, or a deleted file by its row, or open a folder.
     pub fn press(&mut self, store: &impl Store, row: &str) {
         self.put_away();
         match &mut self.deleted {
@@ -178,7 +238,7 @@ impl Screen {
         self.settle(store);
     }
 
-    /// Open the menu of a row, by its path or its deleted file's id, and select the file it is of.
+    /// Open the menu of a row, as [`press`](Self::press) knows it, and select the file it is of.
     /// `y` is how far down the window the pointer was.
     pub fn menu(&mut self, row: &str, y: f64) {
         self.put_away();
@@ -253,12 +313,15 @@ impl Screen {
         let ((asks, says), answers) = match &self.deleted {
             Some(deleted) => match deleted.picked()? {
                 (file, Picked::Asking) => (words::delete_now(file.name()), choices::delete()),
-                (file, Picked::Taken) => (words::taken(file), choices::keep_both()),
+                (file, Picked::Taken) => (
+                    words::taken(file, &self.name(file.dir)),
+                    choices::keep_both(),
+                ),
                 _ => return None,
             },
             None => match self.window.chosen()? {
                 (entry, Chosen::Asking) => {
-                    let open = self.outside.is_open(entry);
+                    let open = self.outside.is_open(self.window.dir(), entry);
                     let words = words::delete(entry.name(), entry.is_dir, open);
                     (words, choices::delete())
                 }
@@ -279,9 +342,9 @@ impl Screen {
     }
 
     /// Say that the person is done with a file, from the bottom of the window.
-    pub fn done(&mut self, store: &impl Store, path: &str) {
+    pub fn done(&mut self, store: &impl Store, at: &At) {
         self.put_away();
-        self.outside.close(store, &at(path));
+        self.outside.close(store, at);
     }
 
     /// What is said at the bottom of the window: how a transfer stands, what is told of files, and
@@ -298,14 +361,14 @@ impl Screen {
             }
         }
         let open = self.outside.open_now();
-        let mut open: Vec<String> = open.into_iter().map(|at| at.path.clone()).collect();
-        if let [path] = open.as_slice() {
-            let about = |(line, _): &&mut (Line, bool)| line.of.as_ref() == Some(path);
+        let mut open: Vec<At> = open.into_iter().cloned().collect();
+        if let [at] = open.as_slice() {
+            let about = |(line, _): &&mut (Line, bool)| line.of.as_ref() == Some(at);
             match lines.iter_mut().rev().find(about) {
                 Some((_, done)) => *done = true,
                 None => {
-                    let line = words::news(words::last(path), words::IS_OPEN.to_owned());
-                    lines.push((line.of(path), true));
+                    let line = words::news(words::last(&at.path), words::IS_OPEN.to_owned());
+                    lines.push((line.of(at), true));
                 }
             }
             open.clear();
@@ -316,24 +379,30 @@ impl Screen {
     /// What is said of the selected file for as long as it is selected: why it was not deleted or
     /// put back, that it is gone, or that a program held its copy.
     fn of_chosen(&self) -> Option<Line> {
-        let (path, why) = match &self.deleted {
-            Some(deleted) => match deleted.picked()? {
-                (file, Picked::Failed(why)) => (&file.path, why),
-                (file, Picked::Gone) => (&file.path, words::GONE),
-                _ => return None,
-            },
+        let (at, why) = match &self.deleted {
+            Some(deleted) => {
+                let (file, stands) = deleted.picked()?;
+                let why = match stands {
+                    Picked::Failed(why) => why,
+                    Picked::Gone => words::GONE,
+                    _ => return None,
+                };
+                let (dir, path) = (file.dir, file.path.clone());
+                (At { dir, path }, why)
+            }
             None => match self.window.chosen()? {
-                (entry, Chosen::Kept(why)) => (&entry.path, why),
-                (entry, Chosen::Gone) => (&entry.path, words::GONE),
+                (entry, Chosen::Kept(why)) => (self.at(&entry.path), why),
+                (entry, Chosen::Gone) => (self.at(&entry.path), words::GONE),
                 (entry, _) => {
                     let state = self.stands_outside(&entry.path)?;
                     let name = entry.name();
-                    let held = || words::news(name, words::HELD.to_owned()).of(&entry.path);
+                    let held =
+                        || words::news(name, words::HELD.to_owned()).of(&self.at(&entry.path));
                     return (state == OutsideState::NotRemoved).then(held);
                 }
             },
         };
-        Some(words::trouble(words::last(path), why.to_owned()).of(path))
+        Some(words::trouble(words::last(&at.path), why.to_owned()).of(&at))
     }
 
     /// Draw more rows of the list, or try again to read it.
@@ -360,7 +429,8 @@ impl Screen {
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
-            (Some(_), Does::PutBack | Does::KeepBoth) => self.put_back(store, does),
+            (Some(deleted), Does::PutBack) => deleted.put_back(store),
+            (Some(deleted), Does::KeepBoth) => deleted.keep_both(store),
             (Some(deleted), Does::Cancel) => deleted.cancel(),
             (None, Does::Import) => self.ask_transfer(store, TransferDirection::BringingIn),
             (None, Does::Export) => self.ask_transfer(store, TransferDirection::SavingOut),
@@ -392,27 +462,9 @@ impl Screen {
         }
     }
 
-    /// Put the selected file back. The folder at the top that it went to is there again.
-    fn put_back(&mut self, store: &impl Store, does: Does) {
-        let Some(deleted) = &mut self.deleted else {
-            return;
-        };
-        let Some(file) = deleted.picked().map(|(file, _)| file.clone()) else {
-            return;
-        };
-        match does {
-            Does::KeepBoth => deleted.keep_both(store),
-            _ => deleted.put_back(store),
-        }
-        let top = file.path.split_once('/').map(|(top, _)| top);
-        let place = PLACES.iter().position(|place| Some(*place) == top);
-        if let (None, Some(place)) = (deleted.picked(), place) {
-            self.places[place] = true;
-        }
-    }
-
     /// Ask for files to be brought into the open folder, or for a copy of the selected file. One
-    /// transfer is at a time, and beside one that is not over nothing is asked.
+    /// transfer is at a time, whichever drive it is of, and beside one that is not over nothing is
+    /// asked.
     fn ask_transfer(&mut self, store: &impl Store, way: TransferDirection) {
         let now = store.transfer();
         let is_over = |now: &Transfer| matches!(now.state, TransferState::Over(_));
@@ -424,11 +476,13 @@ impl Screen {
         if !is_free {
             return;
         }
+        let dir = self.window.dir();
         let asked = match way {
-            TransferDirection::BringingIn => store.import_into(self.window.folder()),
+            _ if !self.dirs().contains(&dir) => return,
+            TransferDirection::BringingIn => store.import_into(dir, self.window.folder()),
             TransferDirection::SavingOut => match self.window.chosen() {
                 Some((file, Chosen::Quiet | Chosen::Kept(_))) if !file.is_dir => {
-                    store.export_copy(std::slice::from_ref(&file.path))
+                    store.export_copy(dir, std::slice::from_ref(&file.path))
                 }
                 _ => return,
             },
@@ -437,6 +491,7 @@ impl Screen {
             Ok(()) => {
                 self.line = None;
                 self.over = Over::Before;
+                self.asked_in = Some(dir);
             }
             Err(answer) => self.line = Some(words::unasked(&answer, way)),
         }
@@ -445,7 +500,7 @@ impl Screen {
     /// Take the question away again where it cannot be deleted now.
     fn keep_if_held(&mut self) {
         let held = match self.window.chosen() {
-            Some((what, Chosen::Asking)) => self.outside.is_held(what),
+            Some((what, Chosen::Asking)) => self.outside.is_held(self.window.dir(), what),
             _ => false,
         };
         if held {
@@ -459,7 +514,7 @@ impl Screen {
             return;
         };
         let what = what.clone();
-        match self.outside.end(store, &what) {
+        match self.outside.end(store, self.window.dir(), &what) {
             Ended::All => self.window.delete(store),
             Ended::NotYet | Ended::No => self.window.keep(),
         }
@@ -468,16 +523,12 @@ impl Screen {
     /// Make the delete that waited for files to end, if they did as they should. Says whether it
     /// waits no more.
     fn delete_ended(&mut self, store: &impl Store) -> bool {
-        let Some((what, is_deleted)) = self.outside.ended() else {
+        let Some((dir, what, is_deleted)) = self.outside.ended() else {
             return false;
         };
         if is_deleted {
-            match self.window.remove(store, &what) {
-                Ok(()) => {
-                    let place = PLACES.iter().position(|place| *place == what.path);
-                    place.into_iter().for_each(|at| self.places[at] = false);
-                }
-                Err(why) => self.outside.tell(&what.path, why),
+            if let Err(why) = self.window.remove(store, dir, &what) {
+                self.outside.tell(dir, &what.path, why);
             }
         }
         true
@@ -490,12 +541,12 @@ impl Screen {
         let Some((file, Chosen::Quiet | Chosen::Kept(_))) = self.window.chosen() else {
             return;
         };
-        let at = at(&file.path);
+        let at = self.at(&file.path);
         if !self.offers().iter().any(|item| item.does == does) {
             let stands = self.stands_outside(&at.path);
             let is_out = stands.is_some_and(|s| is_open(s) || s == OutsideState::Asking);
             if does == Does::OpenOutside && !is_out && !is_opened_outside(&at.path) {
-                self.outside.tell(&at.path, words::KIND_REFUSED);
+                self.outside.tell(at.dir, &at.path, words::KIND_REFUSED);
             }
             return;
         }
@@ -506,14 +557,17 @@ impl Screen {
     }
 
     /// Take in how the transfer stands, and say what that changed. One that brings files in
-    /// changes the person's, and is listed once, when it is over.
+    /// changes the person's, and is listed once, when it is over, unless the window shows a folder
+    /// of another drive.
     fn hear(&mut self, now: Option<Transfer>) -> Heard {
         let brings = now.as_ref().is_some_and(|transfer| {
             let some = match &transfer.state {
                 TransferState::Choosing | TransferState::Running(_) => false,
                 TransferState::Over(end) => end.copied > 0 || end.cut_short,
             };
-            some && transfer.direction == TransferDirection::BringingIn
+            let shown = self.window.dir();
+            let is_shown = self.deleted.is_some() || self.asked_in.is_none_or(|dir| dir == shown);
+            some && is_shown && transfer.direction == TransferDirection::BringingIn
         });
         let (line, copying, over) = match now {
             Some(Transfer { direction, state }) => match state {
@@ -555,17 +609,19 @@ impl Screen {
     /// closed. Says whether any of it changed.
     pub fn told_outside(&mut self, store: &impl Store) -> bool {
         self.outside.changed();
-        self.hear_outside(store)
+        self.hear_outside(store, &self.dirs())
     }
 
     /// After a click, ask how the files open in another program stand where Kotton may never say
     /// it. Says whether any of it changed.
     pub fn after_click(&mut self, store: &impl Store) -> bool {
-        self.outside.is_untold() && self.hear_outside(store)
+        let untold = self.outside.untold();
+        !untold.is_empty() && self.hear_outside(store, &untold)
     }
 
-    fn hear_outside(&mut self, store: &impl Store) -> bool {
-        let heard = self.outside.hear(store);
+    fn hear_outside(&mut self, store: &impl Store, ask: &[Dir]) -> bool {
+        let (dirs, shown) = (self.dirs(), self.shown());
+        let heard = self.outside.hear(store, &dirs, ask, shown);
         let listed = self.listings();
         let is_over = self.delete_ended(store);
         let is_listed = self.deleted.is_none() && self.listings() != listed;
@@ -575,6 +631,11 @@ impl Screen {
         self.settle(store);
         self.take_down();
         is_over || heard > Heard::Nothing
+    }
+
+    /// The one drive whose files the window shows. Trash is of all.
+    fn shown(&self) -> Option<Dir> {
+        self.deleted.is_none().then(|| self.window.dir())
     }
 
     /// Read again what the window shows, and say whether any of it changed.
@@ -606,7 +667,7 @@ impl Screen {
 
     /// Whether files can be brought in: beside the path of a folder, while none are being copied.
     pub fn imports(&self) -> bool {
-        self.deleted.is_none() && !self.copying
+        self.deleted.is_none() && !self.drives.is_empty() && !self.copying
     }
 
     /// Whether a copy of what is selected can be saved out: of a file, while none are being
@@ -622,9 +683,9 @@ impl Screen {
         self.outside.told()
     }
 
-    /// How a file stands in another program, or `None` where it was not asked for.
+    /// How a file of the open drive stands in another program, or `None` where it was not asked for.
     pub fn stands_outside(&self, path: &str) -> Option<OutsideState> {
-        self.outside.state(&at(path))
+        self.outside.state(&self.at(path))
     }
 
     /// How many times the store was asked to list what the window shows.
@@ -633,22 +694,27 @@ impl Screen {
         self.window.listings() + self.left + shown
     }
 
-    /// Read how the transfer and the files open in another program stand, delete what waited for
-    /// one to end, and read what the window shows, unless it was `just_read` and none of those
-    /// changed, and what the sidebar does. Says whether any of it changed.
+    /// Read which drives there are and what each is, how the transfer and the files open in another
+    /// program stand, and whether Trash may be seen. Delete what waited for a file to end, and read
+    /// what the window shows, unless it was `just_read` and nothing of those files changed. Says
+    /// whether any of it changed. The first of these opens the first drive.
     pub fn look(&mut self, store: &impl Store, just_read: bool) -> bool {
+        let listed = self.listings();
+        let drives = self.read_drives(store);
+        let just_read = just_read || self.listings() != listed;
         let transfer = self.hear(store.transfer()) > Heard::Nothing;
-        let outside = self.outside.hear(store) > Heard::Nothing;
+        let (dirs, shown) = (self.dirs(), self.shown());
+        let outside = self.outside.hear(store, &dirs, &dirs, shown) > Heard::Nothing;
         let news = transfer | outside | self.delete_ended(store);
-        let was = (self.places, self.sees_deleted);
-        self.places = PLACES.map(|place| store.is_folder(place));
+        let saw = self.sees_deleted;
         self.ask_deleted(store);
-        let mut changed = news || (self.places, self.sees_deleted) != was;
+        let mut changed = drives || news || self.sees_deleted != saw;
         if self.deleted.is_some() && !self.sees_deleted {
             self.show(store, &Go::Folder(String::new()));
             return true;
         }
-        if news || !just_read {
+        let has_list = self.deleted.is_some() || !self.drives.is_empty();
+        if (news || !just_read) && has_list {
             changed |= self.read_again(store);
         }
         self.take_down();
@@ -660,7 +726,7 @@ impl Screen {
         let is_there = match (&self.up, &self.deleted) {
             (None, _) => return,
             (Some(Up::Open), _) => self.outside.open_now().len() > 1,
-            (Some(Up::Menu(id, _)), Some(deleted)) => deleted.rows().iter().any(|f| f.id == *id),
+            (Some(Up::Menu(id, _)), Some(deleted)) => deleted.rows().iter().any(|f| f.row() == *id),
             (Some(Up::Menu(row, _)), None) => self.window.rows().iter().any(|e| e.path == *row),
         };
         if !is_there {
@@ -668,48 +734,56 @@ impl Screen {
         }
     }
 
-    /// The rows of the sidebar: what each is called, where it leads, and whether the window is
-    /// there. A folder with no row of its own is somewhere in the person's files.
-    pub fn sidebar(&self) -> Vec<(&'static str, Go, bool)> {
-        let inside = self.window.folder().split('/').next().unwrap_or_default();
-        let here = |place: &str| self.deleted.is_none() && inside == place;
-        let mut rows: Vec<_> = PLACES
-            .into_iter()
-            .zip(self.places)
-            .filter(|(_, is_there)| *is_there)
-            .map(|(place, _)| (place, Go::Folder(place.to_owned()), here(place)))
-            .collect();
-        let elsewhere = self.deleted.is_none() && !rows.iter().any(|(.., here)| *here);
-        rows.insert(0, (words::TOP, Go::Folder(String::new()), elsewhere));
-        if self.sees_deleted {
-            rows.push((words::DELETED, Go::Deleted, self.deleted.is_some()));
-        }
-        rows
+    /// The rows of the sidebar: each drive, and Trash.
+    pub fn sidebar(&self) -> Vec<Side> {
+        let drives = self.drives.iter().map(|drive| Side {
+            name: self.name(drive.dir),
+            says: drive.facts.as_ref().map(words::kept_by),
+            away: drive.facts.as_ref().is_some_and(|facts| !facts.is_here()),
+            to: Go::Drive(drive.dir),
+            here: self.shown() == Some(drive.dir),
+        });
+        let trash = self.sees_deleted.then(|| Side {
+            name: words::DELETED.to_owned(),
+            says: None,
+            away: false,
+            to: Go::Deleted,
+            here: self.deleted.is_some(),
+        });
+        drives.chain(trash).collect()
     }
 
-    /// Whether a way to Trash is offered beside the path, for a window with no room for
-    /// the sidebar: where this app may see it, and is not there already.
-    pub fn offers_deleted(&self) -> bool {
-        self.sees_deleted && self.deleted.is_none()
+    /// Whether there is no drive to show, and Trash is not what the window shows.
+    pub fn has_nothing(&self) -> bool {
+        self.drives.is_empty() && self.deleted.is_none()
     }
 
-    /// Each step on the way to what the window shows, the top first.
+    /// What a drive is called.
+    pub fn name(&self, dir: Dir) -> String {
+        drives::name(&self.drives, dir)
+    }
+
+    /// What the drive of a file is called, where there is more than one drive.
+    pub fn name_among(&self, dir: Dir) -> Option<String> {
+        (self.drives.len() > 1).then(|| self.name(dir))
+    }
+
+    /// Trash, or each step on the way to the open folder, its drive first.
     pub fn path(&self) -> Vec<(String, Go)> {
-        if self.deleted.is_some() {
-            return vec![
-                (words::TOP.to_owned(), Go::Folder(String::new())),
-                (words::DELETED.to_owned(), Go::Deleted),
-            ];
-        }
+        let Some(open) = self.shown() else {
+            return vec![(words::DELETED.to_owned(), Go::Deleted)];
+        };
+        let drive = (self.name(open), Go::Drive(open));
         let steps = self.window.path().into_iter();
-        steps.map(|(name, to)| (name, Go::Folder(to))).collect()
+        let folders = steps.map(|(name, to)| (name, Go::Folder(to)));
+        std::iter::once(drive).chain(folders).collect()
     }
-}
 
-/// Where a file of the tree on show is.
-fn at(path: &str) -> At {
-    At {
-        dir: Dir::Root,
-        path: path.to_owned(),
+    /// Where a file of the open drive is.
+    fn at(&self, path: &str) -> At {
+        At {
+            dir: self.window.dir(),
+            path: path.to_owned(),
+        }
     }
 }
