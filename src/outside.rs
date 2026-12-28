@@ -20,6 +20,27 @@ pub struct At {
     pub path: String,
 }
 
+/// The kinds of file Kotton opens in another program, by the end of the name. The list is Kotton's,
+/// `OUTSIDE_KINDS` with `is_opened_outside` in its `core/wire/src/runner.rs`, copied here since the
+/// kit does not give it. Kotton still decides: this only chooses what Files offers, and where Kotton
+/// refuses a kind named here, that is said.
+const KINDS: &[&str] = &[
+    "pdf", "txt", "md", "rtf", "csv", "docx", "xlsx", "pptx", //
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", //
+    "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "aif", "aiff", //
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "mpg", "mpeg",
+];
+
+/// Whether the file at `path` is of one of those [`KINDS`], in any case. A name with no end after a
+/// stem, `.pdf` among them, is of none.
+pub fn is_opened_outside(path: &str) -> bool {
+    words::last(path)
+        .rsplit_once('.')
+        .is_some_and(|(stem, end)| {
+            !stem.is_empty() && KINDS.iter().any(|kind| kind.eq_ignore_ascii_case(end))
+        })
+}
+
 /// How one file stands that was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {

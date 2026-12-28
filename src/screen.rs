@@ -7,7 +7,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::outside::{At, Dir, Ended, Heard, Outside};
+use crate::outside::{is_opened_outside, At, Dir, Ended, Heard, Outside};
 use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
 
@@ -213,7 +213,11 @@ impl Screen {
         match self.window.chosen() {
             _ if self.deleted.is_some() => choices::deleted(),
             Some((entry, _)) if entry.is_dir => choices::folder(),
-            Some((entry, _)) => choices::file(self.exports(), self.stands_outside(&entry.path)),
+            Some((entry, _)) => choices::file(
+                self.exports(),
+                self.stands_outside(&entry.path),
+                is_opened_outside(&entry.path),
+            ),
             None => Vec::new(),
         }
     }
@@ -480,15 +484,21 @@ impl Screen {
     }
 
     /// Ask that the selected file be opened in another program, or say that the person is done with
-    /// it there, whichever its menu offers.
+    /// it there, whichever its menu offers. Of a kind that is not opened there, an ask, which only a
+    /// double click makes, is answered here.
     fn act_outside(&mut self, store: &impl Store, does: Does) {
         let Some((file, Chosen::Quiet | Chosen::Kept(_))) = self.window.chosen() else {
             return;
         };
+        let at = at(&file.path);
         if !self.offers().iter().any(|item| item.does == does) {
+            let stands = self.stands_outside(&at.path);
+            let is_out = matches!(stands, Some(OutsideState::Asking | OutsideState::Open));
+            if does == Does::OpenOutside && !is_out && !is_opened_outside(&at.path) {
+                self.outside.tell(&at.path, words::KIND_REFUSED);
+            }
             return;
         }
-        let at = at(&file.path);
         match does {
             Does::CloseOutside => self.outside.close(store, &at),
             _ => self.outside.open(store, at),
