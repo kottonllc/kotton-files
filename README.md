@@ -13,8 +13,9 @@ store: its tests run against a stand-in for one.
 - A sidebar leads to the person's files, to Documents and Photos while there is a folder of that
   name at the top, and to Trash, and marks where the person is. A window at most 560
   pixels wide hides it, and has a button beside the path that opens Trash.
-- A click on a folder opens it. The row above the list shows where the person is, and a click
-  on any part of it goes there, or lists the open folder again.
+- A click on a folder opens it, and a click on a row within half a second after does nothing, so a
+  double click opens that folder alone. The row above the list shows where the person is, and a
+  click on any part of it goes there, or lists the open folder again.
 - A click on a file selects it, and a second one on it within half a second asks to open it
   externally, as Open externally… in its menu does. That is timed from when each click reaches
   Files. Of a kind that Kotton does not open externally it says so. Every row ends in three dots,
@@ -78,9 +79,11 @@ store: its tests run against a stand-in for one.
 - To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
   reads only what it changes: to open a folder or Trash lists that, and to delete a file or put one
   back takes its row away and lists nothing. When Kotton says that a transfer or a file open
-  externally changed, Files reads how that stands, and the list on show if files came in, a save
-  came back or a file was closed. Kotton draws nothing of an answer to a click until Files has given
-  all of it, so a folder that is slow to list shows nothing while it is read.
+  externally changed, Files reads how that stands, and the list on show if an import is over, a save
+  came back or a file was closed. Kotton says that of an open file only to the start of Files that
+  asked for it, so while one from before is open, or a delete waits, each click asks how the open
+  files stand. Kotton draws nothing of an answer to a click until Files has given all of it, so a
+  folder that is slow to list shows nothing while it is read.
 - A file that another device adds or deletes is listed or gone when its folder is next read: when
   the person goes to it, also by its own name in the path, on those words from Kotton, and when the
   window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and

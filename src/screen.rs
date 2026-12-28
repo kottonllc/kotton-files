@@ -149,13 +149,20 @@ impl Screen {
     }
 
     /// A click on a row: what [`press`](Self::press) does, and on the same file twice within
-    /// [`TWICE`] what Open externally… in its menu does.
-    pub fn click(&mut self, store: &impl Store, row: &str, now: Instant) {
-        let last = self.clicked.take();
+    /// [`TWICE`] what Open externally… in its menu does. The second click on a folder, which has
+    /// opened by then, does nothing to the row that is there now. The `clock` is read again after
+    /// the press, so that a slow listing takes none of that time.
+    pub fn click(&mut self, store: &impl Store, row: &str, clock: impl Fn() -> Instant) {
+        let now = clock();
+        let is_soon = |(_, at): &&(String, Instant)| now.duration_since(*at) < TWICE;
+        let last = self.clicked.as_ref().filter(is_soon).map(|(on, _)| on);
+        if last.is_some_and(|on| on == self.window.folder()) {
+            return;
+        }
+        let is_twice = last.is_some_and(|on| on == row);
         self.press(store, row);
-        let is_twice = |(on, at): (String, Instant)| on == row && now.duration_since(at) < TWICE;
-        if !last.is_some_and(is_twice) {
-            self.clicked = Some((row.to_owned(), now));
+        if !is_twice {
+            self.clicked = Some((row.to_owned(), clock()));
         } else if !self.outside.is_asked(&at(row)) {
             self.act_outside(store, Does::OpenOutside);
         }
@@ -489,12 +496,11 @@ impl Screen {
     }
 
     /// Take in how the transfer stands, and say what that changed. One that brings files in
-    /// changes the person's.
+    /// changes the person's, and is listed once, when it is over.
     fn hear(&mut self, now: Option<Transfer>) -> Heard {
         let brings = now.as_ref().is_some_and(|transfer| {
             let some = match &transfer.state {
-                TransferState::Choosing => false,
-                TransferState::Running(_) => true,
+                TransferState::Choosing | TransferState::Running(_) => false,
                 TransferState::Over(end) => end.copied > 0 || end.cut_short,
             };
             some && transfer.direction == TransferDirection::BringingIn
@@ -539,6 +545,16 @@ impl Screen {
     /// closed. Says whether any of it changed.
     pub fn told_outside(&mut self, store: &impl Store) -> bool {
         self.outside.changed();
+        self.hear_outside(store)
+    }
+
+    /// After a click, ask how the files open in another program stand where Kotton may never say
+    /// it. Says whether any of it changed.
+    pub fn after_click(&mut self, store: &impl Store) -> bool {
+        self.outside.is_untold() && self.hear_outside(store)
+    }
+
+    fn hear_outside(&mut self, store: &impl Store) -> bool {
         let heard = self.outside.hear(store);
         let listed = self.listings();
         let is_over = self.delete_ended(store);

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use kotton_sdk::_generated::kotton::app::surface::InputEvent;
+use kotton_sdk::_generated::kotton::app::surface::{InputEvent, PointerKind};
 use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
@@ -47,6 +47,12 @@ pub fn launch(surface: SurfaceRef) {
 /// than its own result takes.
 pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
     let mut changed = false;
+    // A click on nothing comes as a release.
+    let is_click = match &event {
+        InputEvent::Dom(_) => true,
+        InputEvent::Pointer(pointer) => pointer.kind == PointerKind::Release,
+        _ => false,
+    };
     match &event {
         // Nothing tells an app that a folder changed, so Files looks when the person turns to it.
         InputEvent::Focus => mutate(|screen| changed = screen.look(&Tree, false)),
@@ -60,6 +66,13 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
         rerender();
     }
     route_input(surface, event);
+    if is_click {
+        let mut changed = false;
+        mutate(|screen| changed = screen.after_click(&Tree));
+        if changed {
+            rerender();
+        }
+    }
 }
 
 #[component]
@@ -277,7 +290,7 @@ fn Row(
             role: "button",
             tabindex: "0",
             title: "{name}",
-            onclick: move |_| update(|s| s.click(&Tree, &path, Instant::now())),
+            onclick: move |_| update(|s| s.click(&Tree, &path, Instant::now)),
             oncontextmenu: move |event| open_menu(&id, &event),
             Icon { shape }
             Name { name: name.clone() }

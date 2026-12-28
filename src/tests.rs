@@ -1476,8 +1476,10 @@ fn the_list_is_read_again_when_the_transfer_changes() {
     let (tree, mut screen) = notes();
     let comes = |name: &str| tree.paths.borrow_mut().push(format!("Notes/{name}"));
     comes("b.txt");
-    stands(&tree, &mut screen, BringingIn, TransferState::Running(2));
-    assert_eq!(names(&screen.window), ["a.txt", "b.txt"]);
+    let running = calls(&tree, || {
+        stands(&tree, &mut screen, BringingIn, TransferState::Running(2));
+    });
+    assert_eq!(running, ["transfer"], "once, when it is over");
     comes("c.txt");
     let over = TransferState::Over(ended(2, &[]));
     stands(&tree, &mut screen, BringingIn, over.clone());
@@ -2562,13 +2564,13 @@ fn each_action_reads_only_what_it_changes() {
     s.look(&tree, true);
 
     let list = ["list"];
-    assert_eq!(calls(&tree, || s.click(&tree, "Notes", start)), list);
+    assert_eq!(calls(&tree, || s.click(&tree, "Notes", || start)), list);
     assert_eq!(calls(&tree, || s.go(&tree, &top)), list);
     assert_eq!(calls(&tree, || s.go(&tree, &Go::Deleted)), ["deleted"]);
     s.go(&tree, &Go::Folder("Notes".to_owned()));
 
     let nothing = calls(&tree, || {
-        s.click(&tree, A, start);
+        s.click(&tree, A, || start);
         s.menu(A, 0.0);
         s.close();
         s.menu(A, 0.0);
@@ -2598,7 +2600,7 @@ fn each_action_reads_only_what_it_changes() {
 
     s.go(&tree, &Go::Deleted);
     let id = s.deleted.as_ref().unwrap().rows()[0].id.clone();
-    s.click(&tree, &id, start);
+    s.click(&tree, &id, || start);
     let mut act = |does| calls(&tree, || s.act(&tree, does, || later));
     assert_eq!(act(Does::PutBack), ["put_back"]);
 }
@@ -2638,7 +2640,7 @@ fn a_double_click_on_a_file_asks_once_to_open_it() {
     let (tree, mut screen) = notes();
     let start = Instant::now();
     let asks = || tree.outside_asks.borrow().len();
-    let mut click = |row, ms| screen.click(&tree, row, start + Duration::from_millis(ms));
+    let mut click = |row, ms| screen.click(&tree, row, || start + Duration::from_millis(ms));
     let twice = TWICE.as_millis() as u64;
     click(A, 0);
     click(A, twice);
@@ -2654,8 +2656,12 @@ fn a_double_click_on_a_file_asks_once_to_open_it() {
     for state in [OutsideState::Asking, OutsideState::Open] {
         stand_outside(&tree, &mut screen, &[(A, state, None)]);
         for ms in 0..2 {
-            screen.click(&tree, A, start + Duration::from_secs(9) + 100 * TWICE * ms);
-            screen.click(&tree, A, start + Duration::from_secs(9) + 100 * TWICE * ms);
+            screen.click(&tree, A, || {
+                start + Duration::from_secs(9) + 100 * TWICE * ms
+            });
+            screen.click(&tree, A, || {
+                start + Duration::from_secs(9) + 100 * TWICE * ms
+            });
         }
         assert_eq!(asks(), 1, "{state:?}");
     }
@@ -2667,27 +2673,25 @@ fn only_two_clicks_on_one_file_are_a_double_click() {
     let tree = tree(&["Notes/", A, B, "Notes/In/"]);
     let mut screen = Screen::default();
     let now = Instant::now();
-    // A folder opens on the first, and what is under the pointer then is another row.
-    screen.go(&tree, &Go::Folder(String::new()));
-    screen.click(&tree, "Notes", now);
-    screen.click(&tree, A, now);
-    screen.click(&tree, B, now);
+    screen.go(&tree, &Go::Folder("Notes".to_owned()));
+    screen.click(&tree, A, || now);
+    screen.click(&tree, B, || now);
     screen.menu(B, 0.0);
     screen.close();
-    screen.click(&tree, B, now);
+    screen.click(&tree, B, || now);
     assert!(tree.outside_asks.borrow().is_empty());
 
     tree.keep(A);
     screen.go(&tree, &Go::Deleted);
-    screen.click(&tree, "id0", now);
-    screen.click(&tree, "id0", now);
+    screen.click(&tree, "id0", || now);
+    screen.click(&tree, "id0", || now);
     assert!(tree.outside_asks.borrow().is_empty(), "not in Trash");
 
     screen.go(&tree, &Go::Folder("Notes".to_owned()));
     let refusal = "Kotton does not open this kind of file in another program";
     tree.unasked.set(Some(refusal));
-    screen.click(&tree, B, now);
-    screen.click(&tree, B, now);
+    screen.click(&tree, B, || now);
+    screen.click(&tree, B, || now);
     let why = "Kotton can’t open this kind of file externally. Export it instead.";
     assert_eq!(told(&screen), [("b.txt", why)]);
 }
@@ -2695,7 +2699,9 @@ fn only_two_clicks_on_one_file_are_a_double_click() {
 #[test]
 fn a_waiting_delete_is_dropped_when_a_file_of_it_is_opened_again() {
     use OutsideState::{Closed, Open};
-    for (file, is_deleted) in [(B, false), ("c.txt", true)] {
+    let refusal = Some("the host could not do this");
+    for (file, answer, is_deleted) in [(B, None, false), (B, refusal, true), ("c.txt", None, true)]
+    {
         let tree = tree(&["Notes/", A, B, "c.txt"]);
         let mut screen = Screen::default();
         screen.go(&tree, &Go::Folder("Notes".to_owned()));
@@ -2704,8 +2710,10 @@ fn a_waiting_delete_is_dropped_when_a_file_of_it_is_opened_again() {
         let (folder, _) = file.rsplit_once('/').unwrap_or_default();
         screen.go(&tree, &Go::Folder(folder.to_owned()));
         screen.press(&tree, file);
+        tree.unasked.set(answer);
         screen.act(&tree, Does::OpenOutside, Instant::now);
-        assert_eq!(told(&screen).is_empty(), is_deleted, "it is said");
+        let is_said = |(_, why): &(&str, &str)| why.ends_with("so nothing was deleted.");
+        assert_eq!(!told(&screen).iter().any(is_said), is_deleted);
         stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
         assert_eq!(!tree.kept.borrow().is_empty(), is_deleted, "{file}");
     }
@@ -2768,4 +2776,65 @@ fn an_import_found_over_by_the_next_ask_is_listed() {
     tree.unasked.set(Some("the host could not do this"));
     screen.act(&tree, Does::Import, Instant::now);
     assert_eq!(names(&screen.window), ["a.txt", "b.txt"]);
+}
+
+#[test]
+fn a_file_opened_before_files_started_is_asked_about_at_each_click() {
+    use OutsideState::{Closed, Open};
+    let (tree, mut screen) = notes();
+    assert!(calls(&tree, || _ = screen.after_click(&tree)).is_empty());
+    // No word of it comes from Kotton to this start.
+    stand_outside_quietly(&tree, &[(A, Open, None)]);
+    screen.look(&tree, true);
+    let click = |screen: &mut Screen| calls(&tree, || _ = screen.after_click(&tree));
+    assert_eq!(click(&mut screen), ["outside"]);
+
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert_eq!(click(&mut screen), ["outside"]);
+    stand_outside_quietly(&tree, &[(A, Closed, None)]);
+    assert_eq!(click(&mut screen), ["outside", "delete", "list"]);
+    assert_eq!(screen.window.body(), Body::Empty);
+    assert!(click(&mut screen).is_empty(), "nothing is open");
+
+    // The same with Done editing.
+    let (tree, mut screen) = notes();
+    stand_outside_quietly(&tree, &[(A, Open, None)]);
+    screen.look(&tree, true);
+    screen.done(&tree, A);
+    stand_outside_quietly(&tree, &[(A, Closed, None)]);
+    assert!(screen.after_click(&tree));
+    assert_eq!(news(&screen), [("a.txt", words::DONE)]);
+    assert!(screen.foot().open.is_empty());
+}
+
+#[test]
+fn a_file_this_start_opened_is_asked_about_at_a_click_only_while_a_delete_waits() {
+    use OutsideState::{Closed, Open};
+    let (tree, mut screen) = notes();
+    screen.act(&tree, Does::OpenOutside, Instant::now);
+    stand_outside(&tree, &mut screen, &[(A, Open, None)]);
+    assert!(calls(&tree, || _ = screen.after_click(&tree)).is_empty());
+    say_yes(&tree, &mut screen, Does::Ask);
+    stand_outside_quietly(&tree, &[(A, Closed, None)]);
+    assert!(screen.after_click(&tree));
+    assert_eq!(tree.kept.borrow().len(), 1);
+}
+
+#[test]
+fn a_double_click_on_a_folder_opens_that_one_alone() {
+    let tree = tree(&["Notes/", "Notes/In/", A]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    let start = Instant::now();
+    // Each listing takes two seconds.
+    let lists = || tree.calls.borrow().iter().filter(|c| **c == "list").count() as u32;
+    let clock = || start + Duration::from_secs(2) * lists();
+    screen.click(&tree, "Notes", clock);
+    for row in ["Notes/In", A] {
+        screen.click(&tree, row, clock);
+        assert_eq!(screen.window.folder(), "Notes");
+        assert_eq!(screen.window.chosen(), None);
+    }
+    screen.click(&tree, "Notes/In", || clock() + TWICE);
+    assert_eq!(screen.window.folder(), "Notes/In");
 }

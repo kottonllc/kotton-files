@@ -275,3 +275,19 @@ fn a_double_click_on_a_file_asks_to_open_it_and_says_why_it_was_not() {
     assert_eq!(read, ["open_outside"]);
     assert!(drawn.contains("This file couldn’t be opened externally."));
 }
+
+#[test]
+fn a_click_asks_about_a_file_opened_before_files_started_and_draws_its_end() {
+    OUTSIDE.set(Some(OutsideState::Open));
+    let sheet = window(Go::Folder(String::new()));
+    let row = row(&sheet);
+    mutate(|s| _ = s.look(&Tree, true));
+    rerender();
+    let (read, _) = after(&sheet, dom("click", row));
+    assert_eq!(read, ["outside"]);
+    OUTSIDE.set(Some(OutsideState::Closed));
+    let (read, drawn) = after(&sheet, pointer(PointerKind::Release));
+    assert_eq!(read, ["outside", "list"]);
+    assert!(drawn.contains(words::DONE));
+    OUTSIDE.set(None);
+}

@@ -82,6 +82,8 @@ pub struct Outside {
     /// The file asked for last. The ask leaves with the answer to the click, so until Kotton says
     /// that something changed, what it answers of this file is how an ask before stood.
     asked: Option<At>,
+    /// Every file this start asked for. Kotton tells only the start that asked when one changes.
+    ours: Vec<At>,
     /// The one delete that waits for files to end.
     pending: Option<Pending>,
     /// What the person is told, until their next click.
@@ -92,15 +94,27 @@ impl Outside {
     /// Ask that a file be opened. Kotton asks the person, and what comes of it is told. A delete
     /// that waits for this file, or for its folder, is not made.
     pub fn open(&mut self, store: &impl Store, at: At) {
-        if let Some(Pending { what, .. }) = self.pending.take_if(|p| p.what.holds(&at.path)) {
-            self.tell(&what.path, words::not_ended(what.is_dir));
-        }
         match store.open_outside(&at) {
-            Ok(()) => self.asked = Some(at),
+            Ok(()) => {
+                if let Some(ended) = self.pending.take_if(|p| p.what.holds(&at.path)) {
+                    let what = ended.what;
+                    self.tell(&what.path, words::not_ended(what.is_dir));
+                }
+                self.ours.push(at.clone());
+                self.asked = Some(at);
+            }
             Err(answer) => {
                 self.tell(&at.path, words::not_opened(&answer));
             }
         }
+    }
+
+    /// Whether a click has to ask how the files stand, since Kotton may never say it: a delete
+    /// waits, or a file is open that Files asked for before it was last started.
+    pub fn is_untold(&self) -> bool {
+        let is_open = |s| matches!(s, OutsideState::Open | OutsideState::Asking);
+        let mut files = self.files.iter();
+        self.pending.is_some() || files.any(|f| is_open(f.state) && !self.ours.contains(&f.at))
     }
 
     /// Whether this file was asked for last, and Kotton has said nothing of it yet.
