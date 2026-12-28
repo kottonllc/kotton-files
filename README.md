@@ -40,7 +40,8 @@ store: its tests run against a stand-in for one.
   back, and that a selected file is no longer there.
 - Open externally… asks that the file be opened in the computer's own program for its kind. Kotton
   asks the person first, on a card of its own. While it asks, the row of the file says `Waiting for
-  your answer`. While the file is open its row has a small pencil, and a line at the bottom names it
+  your answer`. While the file is open its row has a small pencil, or `Saving…` in its place while
+  a save from the other program comes in, and a line at the bottom names it
   and offers Done editing, since no computer says when a program is done with a file. With more than
   one open it counts them, and lists them when it is chosen, each with its own Done editing. Once a
   file is closed the list is read again. At the bottom too, once and until the next click, Files

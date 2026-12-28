@@ -7,7 +7,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::outside::{is_opened_outside, At, Dir, Ended, Heard, Outside};
+use crate::outside::{is_open, is_opened_outside, At, Dir, Ended, Heard, Outside};
 use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
 
@@ -493,7 +493,7 @@ impl Screen {
         let at = at(&file.path);
         if !self.offers().iter().any(|item| item.does == does) {
             let stands = self.stands_outside(&at.path);
-            let is_out = matches!(stands, Some(OutsideState::Asking | OutsideState::Open));
+            let is_out = stands.is_some_and(|s| is_open(s) || s == OutsideState::Asking);
             if does == Does::OpenOutside && !is_out && !is_opened_outside(&at.path) {
                 self.outside.tell(&at.path, words::KIND_REFUSED);
             }

@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use kotton_sdk::fs::OutsideState;
 
+use crate::outside::is_open;
+
 /// How long a question has been asked before it takes a yes, so that the second click of a double
 /// click never says it, wherever the buttons are.
 pub const WAIT: Duration = Duration::from_millis(500);
@@ -71,7 +73,7 @@ const DELETE_APART: Choice = Choice {
 pub fn file(exports: bool, outside: Option<OutsideState>, opens: bool) -> Vec<Choice> {
     let outside = match outside {
         Some(OutsideState::Asking) => None,
-        Some(OutsideState::Open) => Some(choice("Done editing", "", Does::CloseOutside)),
+        Some(state) if is_open(state) => Some(choice("Done editing", "", Does::CloseOutside)),
         _ => opens.then_some(choice("Open externally…", "", Does::OpenOutside)),
     };
     let export = exports.then_some(choice("Export…", "", Does::Export));

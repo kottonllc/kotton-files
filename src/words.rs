@@ -227,6 +227,8 @@ impl Line {
 pub const ASKING: &str = "Waiting for your answer";
 /// What the mark of a file that is open in another program is called.
 pub const OPEN: &str = "Open externally";
+/// What its row says in place of the mark while a save of it comes in.
+pub const SAVING: &str = "Saving…";
 /// What follows the name of such a file at the bottom of the window.
 pub const IS_OPEN: &str = "is open externally";
 

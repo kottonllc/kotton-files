@@ -1791,6 +1791,11 @@ fn each_state_has_its_menu_and_its_line() {
             &DONE,
             &["a.txt is open externally *"][..],
         ),
+        (
+            OutsideState::Saving,
+            &DONE,
+            &["a.txt is open externally *"][..],
+        ),
         (OutsideState::Closed, &OPENS, &[]),
         (OutsideState::NotRemoved, &OPENS, &[held]),
     ] {
@@ -2407,6 +2412,42 @@ fn a_file_that_does_not_end_as_it_should_is_not_deleted() {
 }
 
 #[test]
+fn a_file_with_a_save_coming_in_is_an_open_one() {
+    use OutsideState::{Closed, Open, Saving};
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, Saving, None)]);
+    let asks = calls(&tree, || _ = screen.after_click(&tree));
+    assert_eq!(asks, ["outside"], "open before Files started");
+    click(&tree, &mut screen, Does::Ask);
+    let says = "It’s open externally. Later saves won’t come back.";
+    assert_eq!(screen.question().unwrap().says, says);
+    // It is ended first, and the delete waits while the save comes in and after.
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert_eq!(*tree.outside_asks.borrow(), ["done Notes/a.txt"]);
+    for state in [Saving, Open, Saving] {
+        stand_outside(&tree, &mut screen, &[(A, state, None)]);
+        assert!(tree.kept.borrow().is_empty() && told(&screen).is_empty());
+    }
+    stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
+    assert_eq!(tree.kept.borrow().len(), 1);
+
+    // One opened since the person said yes is not deleted with its folder.
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, Open, None)]);
+    say_yes(&tree, &mut screen, Does::AskFolder);
+    stand_outside(&tree, &mut screen, &[(A, Closed, None), (B, Saving, None)]);
+    assert!(tree.kept.borrow().is_empty());
+    assert_eq!(told(&screen).len(), 1);
+
+    // Its end is said, and it is counted with the others that are open.
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, Saving, None), (B, Open, None)]);
+    assert_eq!(screen.foot().open, [A, B]);
+    stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
+    assert_eq!(news(&screen), [("a.txt", words::DONE)]);
+}
+
+#[test]
 fn a_file_whose_end_is_refused_is_not_deleted() {
     for answer in ["the host could not do this", "not open outside"] {
         let (tree, mut screen) = notes();
@@ -2615,6 +2656,8 @@ fn a_word_from_kotton_reads_how_that_stands_and_the_list_where_files_changed() {
     };
     assert_eq!(outside(OutsideState::Asking, 0), ["outside"]);
     assert_eq!(outside(OutsideState::Open, 0), ["outside"]);
+    // That a save comes in changes no file yet.
+    assert_eq!(outside(OutsideState::Saving, 0), ["outside"]);
     assert_eq!(outside(OutsideState::Open, 1), ["outside", "list"]);
     assert_eq!(outside(OutsideState::Open, 1), ["outside"]);
     assert_eq!(outside(OutsideState::Closed, 1), ["outside", "list"]);
@@ -2653,7 +2696,11 @@ fn a_double_click_on_a_file_asks_once_to_open_it() {
     }
     assert_eq!(asks(), 1, "Kotton has yet to answer");
 
-    for state in [OutsideState::Asking, OutsideState::Open] {
+    for state in [
+        OutsideState::Asking,
+        OutsideState::Open,
+        OutsideState::Saving,
+    ] {
         stand_outside(&tree, &mut screen, &[(A, state, None)]);
         for ms in 0..2 {
             screen.click(&tree, A, || {
