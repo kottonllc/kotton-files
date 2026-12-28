@@ -94,6 +94,13 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// Show the top of the tree as Files starts, and say what is only said then. Once in a run.
+    pub fn start(&mut self, store: &impl Store) {
+        self.go(store, &Go::Folder(String::new()));
+        self.look(store, true);
+        self.outside.hear_cut_short(store);
+    }
+
     pub fn go(&mut self, store: &impl Store, to: &Go) {
         self.put_away();
         self.show(store, to);

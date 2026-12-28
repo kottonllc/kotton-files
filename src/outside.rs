@@ -217,6 +217,15 @@ impl Outside {
         true
     }
 
+    /// Ask whether a file that was open before Files started was cut short, and tell it if so. The
+    /// line names no file, since Kotton names none. To be asked once, at the start.
+    pub fn hear_cut_short(&mut self, store: &impl Store) {
+        if store.outside_cut_short() {
+            self.told
+                .push(words::trouble("", words::CUT_SHORT.to_owned()));
+        }
+    }
+
     /// Take away what was told, which the next click does.
     pub fn put_away(&mut self) {
         self.told.clear();

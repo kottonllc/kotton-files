@@ -14,8 +14,9 @@ use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
 use crate::screen::{Go, Up};
-use crate::store::{Tree, OUTSIDE};
+use crate::store::{Tree, CUT_SHORT, OUTSIDE};
 use crate::view::{mutate, state, Files};
+use crate::words;
 
 /// Keeps what was drawn on it.
 #[derive(Default)]
@@ -152,5 +153,22 @@ fn a_row_is_marked_while_its_file_is_open_and_while_kotton_asks() {
         assert_eq!(drawn.contains(words), says, "{state:?}");
         OUTSIDE.set(None);
         mutate(|s| _ = s.told_outside(&Tree));
+    }
+}
+
+#[test]
+fn a_file_cut_short_is_drawn_in_a_strip_until_the_next_click() {
+    for cut_short in [true, false] {
+        CUT_SHORT.set(cut_short);
+        let sheet = window(Go::Folder(String::new()));
+        sheet.drawn();
+        mutate(|s| s.start(&Tree));
+        rerender();
+        let drawn = sheet.drawn();
+        assert_eq!(drawn.contains(words::CUT_SHORT), cut_short);
+        assert_eq!(drawn.contains("strip"), cut_short);
+        mutate(|s| s.press(&Tree, "a.txt"));
+        rerender();
+        assert!(state(|s| s.foot().lines.is_empty()));
     }
 }

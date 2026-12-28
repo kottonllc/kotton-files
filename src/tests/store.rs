@@ -15,6 +15,8 @@ pub struct Tree;
 thread_local! {
     /// How `a.txt` stands in another program, if it was asked for.
     pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
+    /// What is answered of a file that was cut short.
+    pub static CUT_SHORT: Cell<bool> = const { Cell::new(false) };
 }
 
 fn no<T>() -> Result<T, String> {
@@ -95,6 +97,10 @@ impl Store for Tree {
             trouble: None,
         };
         OUTSIDE.get().map(standing).into_iter().collect()
+    }
+
+    fn outside_cut_short(&self) -> bool {
+        CUT_SHORT.replace(false)
     }
 }
 

@@ -49,6 +49,9 @@ pub trait Store {
     fn close_outside(&self, at: &At) -> Result<(), String>;
     /// How each file stands that was asked for since Files started.
     fn outside(&self) -> Vec<Standing>;
+    /// Whether a file Files had open outside before it started was closed by a lock, or by Kotton
+    /// quitting or stopping. `true` is answered once.
+    fn outside_cut_short(&self) -> bool;
 }
 
 /// One file or folder.
