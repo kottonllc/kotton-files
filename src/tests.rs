@@ -13,7 +13,7 @@ use kotton_sdk::look;
 
 use crate::choices::{self, Does};
 use crate::deleted::{Deleted, Kept, Picked, TRIES};
-use crate::outside::{At, Dir, Standing};
+use crate::outside::{is_opened_outside, At, Dir, Standing};
 use crate::screen::{Go, Screen, Up, TWICE};
 use crate::window::{Body, Chosen, End, Entry, Store, Window, PAGE, STEP};
 use crate::{style, tokens, words};
@@ -2694,6 +2694,56 @@ fn only_two_clicks_on_one_file_are_a_double_click() {
     screen.click(&tree, B, || now);
     let why = "Kotton can’t open this kind of file externally. Export it instead.";
     assert_eq!(told(&screen), [("b.txt", why)]);
+}
+
+#[test]
+fn only_a_kind_that_is_opened_externally_is_offered_for_it() {
+    let tree = tree(&["a.docx", "script.bat"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    let delete = vec!["Delete"];
+    assert_eq!(
+        menu(&mut screen, "a.docx"),
+        (OPENS.to_vec(), delete.clone())
+    );
+    let refused = vec!["Export…", "Delete"];
+    assert_eq!(menu(&mut screen, "script.bat"), (refused, delete.clone()));
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    assert_eq!(menu(&mut screen, "script.bat"), (delete, vec![]));
+}
+
+#[test]
+fn a_double_click_on_a_kind_that_is_refused_says_so_without_asking_kotton() {
+    let tree = tree(&["a.docx", "script.bat"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    let now = Instant::now();
+    let made = calls(&tree, || {
+        screen.click(&tree, "script.bat", || now);
+        screen.click(&tree, "script.bat", || now);
+    });
+    assert!(made.is_empty(), "{made:?}");
+    assert_eq!(told(&screen), [("script.bat", words::KIND_REFUSED)]);
+
+    let made = calls(&tree, || {
+        screen.click(&tree, "a.docx", || now);
+    });
+    assert!(made.is_empty(), "{made:?}");
+    assert!(told(&screen).is_empty(), "until the next click");
+    let made = calls(&tree, || {
+        screen.click(&tree, "a.docx", || now);
+    });
+    assert_eq!(made, ["open_outside"]);
+}
+
+#[test]
+fn a_kind_is_known_by_the_end_of_its_name_in_any_case() {
+    for name in ["a.docx", "Notes/A.PDF", "b.tar.Txt"] {
+        assert!(is_opened_outside(name), "{name}");
+    }
+    for name in ["script.bat", "a.doc", "pdf", ".pdf", "a.", "x.pdf/notes"] {
+        assert!(!is_opened_outside(name), "{name}");
+    }
 }
 
 #[test]

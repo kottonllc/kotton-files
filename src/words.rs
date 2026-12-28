@@ -265,6 +265,9 @@ pub const DONE: &str = "Later saves in the other program won’t come back.";
 pub const CUT_SHORT: &str =
     "A file open externally was closed when Kotton locked or stopped. Check your last save.";
 
+/// Why a file of a kind that is not opened in another program is not.
+pub const KIND_REFUSED: &str = "Kotton can’t open this kind of file externally. Export it instead.";
+
 /// Why Kotton was not asked to open a file in another program, from what was answered to the ask.
 pub fn not_opened(answer: &str) -> &'static str {
     if refused(answer) {
@@ -272,7 +275,7 @@ pub fn not_opened(answer: &str) -> &'static str {
     } else if answer.starts_with("over the limit: ") {
         "Eight files are open externally. Choose Done editing on one first."
     } else if answer == "Kotton does not open this kind of file in another program" {
-        "Kotton can’t open this kind of file externally. Export it instead."
+        KIND_REFUSED
     } else {
         "This file couldn’t be opened externally."
     }

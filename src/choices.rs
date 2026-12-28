@@ -65,13 +65,14 @@ const DELETE_APART: Choice = Choice {
 };
 
 /// The menu of a file. Whether it `exports` is [`Screen::exports`](crate::screen::Screen::exports),
-/// and `outside` is how the file stands in another program. While the person is being asked about
-/// that there is nothing to open and nothing to be done with.
-pub fn file(exports: bool, outside: Option<OutsideState>) -> Vec<Choice> {
+/// `outside` is how the file stands in another program, and `opens` whether it is of a kind that
+/// is opened there. While the person is being asked about that there is nothing to open and nothing
+/// to be done with.
+pub fn file(exports: bool, outside: Option<OutsideState>, opens: bool) -> Vec<Choice> {
     let outside = match outside {
         Some(OutsideState::Asking) => None,
         Some(OutsideState::Open) => Some(choice("Done editing", "", Does::CloseOutside)),
-        _ => Some(choice("Open externally…", "", Does::OpenOutside)),
+        _ => opens.then_some(choice("Open externally…", "", Does::OpenOutside)),
     };
     let export = exports.then_some(choice("Export…", "", Does::Export));
     let mut menu: Vec<_> = outside.into_iter().chain(export).collect();

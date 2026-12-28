@@ -18,7 +18,8 @@ store: its tests run against a stand-in for one.
   click on any part of it goes there, or lists the open folder again.
 - A click on a file selects it, and a second one on it within half a second asks to open it
   externally, as Open externally… in its menu does. That is timed from when each click reaches
-  Files. Of a kind that Kotton does not open externally it says so. Every row ends in three dots,
+  Files. Of a kind that Kotton does not open externally it says so, without asking Kotton, and its
+  menu has no Open externally…. Every row ends in three dots,
   shown on the row under the pointer and on the selected one, which open a small menu of all that
   can be done with it: Open externally…, Export… and Delete for a file, Delete for a folder, Put
   back and Delete in Trash. A right click on a row opens the same menu, where Kotton's window passes
