@@ -237,9 +237,17 @@ pub fn open_count(n: usize) -> String {
 
 /// Why nothing is deleted while the person is being asked about a file.
 pub const ANSWER_FIRST: &str = "Answer Kotton’s question first.";
-/// Why nothing is deleted where a file could not be ended in another program, or its last save did
-/// not come back.
-pub const NOT_ENDED: &str = "Kotton could not finish with this file, so nothing was deleted.";
+/// Why nothing more is deleted while a delete waits for a file to end in another program.
+pub const FIRST_DELETE: &str = "Finish the first delete.";
+
+/// Why nothing is deleted where a file did not end as it should in another program.
+pub fn not_ended(is_dir: bool) -> &'static str {
+    if is_dir {
+        "Kotton could not finish with a file in this folder, so nothing was deleted."
+    } else {
+        "Kotton could not finish with this file, so nothing was deleted."
+    }
+}
 
 /// What is said where the file had changed here, so that an edit was saved under another name.
 pub fn beside(name: &str, beside: &str) -> Line {
@@ -277,21 +285,27 @@ pub fn news(says: &str, more: String) -> Line {
 
 /// Why a file is not closed, from what was answered to Done editing.
 pub fn not_closed(answer: &str) -> &'static str {
-    if not_open(answer) {
+    if answer == "not open outside" {
         "This file is no longer open externally."
     } else {
         "Kotton could not finish with this file. Choose Done editing again."
     }
 }
 
-/// Whether the answer to Done editing is that the file was not open.
-pub fn not_open(answer: &str) -> bool {
-    answer == "not open outside"
-}
-
 /// The last part of a path.
 pub fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
+}
+
+/// How many characters of a name's end a row keeps where the name does not fit.
+const ENDING: usize = 10;
+
+/// A name in two, for a row that has no room for it: a start that can be cut, and the ending that
+/// is kept. A name not much longer than that ending is not cut in two.
+pub fn halves(name: &str) -> Option<(&str, &str)> {
+    let all = name.chars().count();
+    let (at, _) = name.char_indices().nth(all.checked_sub(ENDING)?)?;
+    (all >= 2 * ENDING).then(|| name.split_at(at))
 }
 
 /// What is said of a selected file whose copy a program held after it was done with.

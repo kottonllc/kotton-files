@@ -2,13 +2,20 @@
 //! The files `view` is drawn over in a test, in place of the person's: `a.txt` and a folder,
 //! `Notes`. Nothing can be done to them.
 
-use kotton_sdk::fs::Transfer;
+use std::cell::Cell;
+
+use kotton_sdk::fs::{OutsideState, Transfer};
 
 use crate::deleted::Kept;
-use crate::outside::{At, Standing};
+use crate::outside::{At, Dir, Standing};
 use crate::window::{Entry, Store};
 
 pub struct Tree;
+
+thread_local! {
+    /// How `a.txt` stands in another program, if it was asked for.
+    pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
+}
 
 fn no<T>() -> Result<T, String> {
     Err("the host could not do this".to_owned())
@@ -76,7 +83,18 @@ impl Store for Tree {
     }
 
     fn outside(&self) -> Vec<Standing> {
-        Vec::new()
+        let standing = |state| Standing {
+            at: At {
+                dir: Dir::Root,
+                path: "a.txt".to_owned(),
+            },
+            state,
+            saves: 0,
+            kept_before: false,
+            beside: None,
+            trouble: None,
+        };
+        OUTSIDE.get().map(standing).into_iter().collect()
     }
 }
 

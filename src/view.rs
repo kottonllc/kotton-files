@@ -239,7 +239,7 @@ fn Row(
             onclick: move |_| update(|s| s.press(&Tree, &path)),
             oncontextmenu: move |event| open_menu(&id, &event),
             Icon { shape }
-            div { class: "name", "{name}" }
+            Name { name: name.clone() }
             match outside {
                 Some(OutsideState::Asking) => rsx! {
                     div { class: "cell outside", "aria-label": words::ASKING,
@@ -257,6 +257,28 @@ fn Row(
             div { class: "cell size", "{size}" }
             div { class: "cell when", "{when}" }
             Actions { row: entry.path.clone() }
+        }
+    }
+}
+
+/// The name of a file or a folder in its row. One with no room is cut in the middle, so that its
+/// ending is in view.
+///
+/// The renderer draws no mark where words are cut, and nothing tells an app what fits. So the name
+/// is there twice, in a box one line tall: the cut one can shrink to nothing, and the whole one
+/// stands beside it where it fits. Where it does not it goes to a second line, out of sight, and
+/// the cut one has the first to itself.
+#[component]
+fn Name(name: String) -> Element {
+    rsx! {
+        div { class: "name",
+            if let Some((start, ending)) = words::halves(&name) {
+                div { class: "cut-name", "aria-hidden": "true",
+                    div { class: "start", "{start}" }
+                    div { "…{ending}" }
+                }
+            }
+            div { class: "whole", "{name}" }
         }
     }
 }
@@ -294,7 +316,8 @@ fn Actions(row: String) -> Element {
 #[component]
 fn Menu(y: f64, items: Vec<Choice>) -> Element {
     let lines = items.iter().filter(|item| item.apart).count() as u32;
-    let top = tokens::menu_top(y, items.len() as u32, lines);
+    let strips = state(|s| s.foot().strips());
+    let top = tokens::menu_top(y, items.len() as u32, lines, strips);
     rsx! {
         div {
             class: "menu",
@@ -398,7 +421,7 @@ fn OpenFiles(files: Vec<String>) -> Element {
                     for path in files {
                         div { key: "{path}", class: "item", title: "{path}",
                             Icon { shape: Shape::File }
-                            div { class: "name", "{words::last(&path)}" }
+                            Name { name: words::last(&path) }
                             DoneEditing { path: path.clone() }
                         }
                     }
@@ -504,7 +527,7 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             onclick: move |_| update(|s| s.press(&Tree, &id)),
             oncontextmenu: move |event| open_menu(&row, &event),
             Icon { shape: Shape::File }
-            div { class: "name", "{name}" }
+            Name { name }
             div { class: "cell place", title: "{file.place()}", "{place}" }
             div { class: "cell size", "{size}" }
             div { class: "cell ago", "{ago}" }

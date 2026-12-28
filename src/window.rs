@@ -255,6 +255,18 @@ impl Window {
             .map_or(0, |at| at + 1)
             .max(self.drawn)
             .max(STEP);
+        // The open folder has no row here, and its question stands.
+        let is_gone = |folder: &Entry| {
+            let is_row = folder.is_dir && folder.path != self.folder;
+            is_row
+                && !self
+                    .entries
+                    .iter()
+                    .any(|e| e.is_dir && e.path == folder.path)
+        };
+        if self.chosen.as_deref().is_some_and(is_gone) {
+            self.keep();
+        }
         if let Some(chosen) = self.chosen.as_mut().filter(|chosen| !chosen.is_dir) {
             match self
                 .entries

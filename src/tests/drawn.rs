@@ -10,9 +10,11 @@ use kotton_sdk::render::{
     SurfaceRef, SurfaceSink, WireMutation,
 };
 
+use kotton_sdk::fs::OutsideState;
+
 use crate::choices::{Does, WAIT};
 use crate::screen::{Go, Up};
-use crate::store::Tree;
+use crate::store::{Tree, OUTSIDE};
 use crate::view::{mutate, state, Files};
 
 /// Keeps what was drawn on it.
@@ -128,4 +130,27 @@ fn there_is_no_panel_and_with_nothing_to_say_no_strip() {
     let drawn = sheet.drawn();
     assert!(drawn.contains("strip") && !drawn.contains("panel"));
     assert!(drawn.contains("This file could not be deleted."));
+}
+
+#[test]
+fn a_row_is_marked_while_its_file_is_open_and_while_kotton_asks() {
+    let pencil = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4";
+    for (state, has_pencil, says) in [
+        (OutsideState::Open, true, false),
+        (OutsideState::Asking, false, true),
+        (OutsideState::Closed, false, false),
+    ] {
+        OUTSIDE.set(Some(state));
+        let sheet = window(Go::Folder(String::new()));
+        sheet.drawn();
+        mutate(|s| _ = s.told_outside(&Tree));
+        rerender();
+        let drawn = sheet.drawn();
+        assert_eq!(drawn.contains(pencil), has_pencil, "{state:?}");
+        assert_eq!(drawn.contains("Open externally"), has_pencil, "{state:?}");
+        let words = "Waiting for your answer";
+        assert_eq!(drawn.contains(words), says, "{state:?}");
+        OUTSIDE.set(None);
+        mutate(|s| _ = s.told_outside(&Tree));
+    }
 }

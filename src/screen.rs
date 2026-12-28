@@ -8,7 +8,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
 use crate::outside::{At, Dir, Ended, Outside};
-use crate::window::{Chosen, Entry, Store, Window};
+use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
 
 /// Somewhere a click can lead.
@@ -63,6 +63,13 @@ pub struct Foot {
     pub open: Vec<String>,
 }
 
+impl Foot {
+    /// How many strips that is, the one that counts the open files among them.
+    pub fn strips(&self) -> u32 {
+        self.lines.len() as u32 + u32::from(!self.open.is_empty())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Screen {
     pub window: Window,
@@ -84,8 +91,6 @@ pub struct Screen {
     /// The files open in another program.
     outside: Outside,
     up: Option<Up>,
-    /// What the person said yes to deleting, while Kotton ends what is open in it.
-    deleting: Vec<Entry>,
 }
 
 impl Screen {
@@ -290,11 +295,11 @@ impl Screen {
             (None, Does::OpenOutside | Does::CloseOutside) => self.act_outside(store, does),
             (None, Does::Ask) => {
                 self.window.ask();
-                self.keep_if_asking();
+                self.keep_if_held();
             }
             (None, Does::AskFolder) => {
                 self.window.ask_folder();
-                self.keep_if_asking();
+                self.keep_if_held();
             }
             (None, Does::Delete) => self.delete(store),
             (None, Does::Cancel) => self.window.keep(),
@@ -340,14 +345,13 @@ impl Screen {
         }
     }
 
-    /// Take the question away again where the person is being asked by Kotton about the file, or
-    /// about one in the folder.
-    fn keep_if_asking(&mut self) {
-        let asking = match self.window.chosen() {
-            Some((what, Chosen::Asking)) => self.outside.is_asking(what),
+    /// Take the question away again where it cannot be deleted now.
+    fn keep_if_held(&mut self) {
+        let held = match self.window.chosen() {
+            Some((what, Chosen::Asking)) => self.outside.is_held(what),
             _ => false,
         };
-        if asking {
+        if held {
             self.window.keep();
         }
     }
@@ -360,36 +364,22 @@ impl Screen {
         let what = what.clone();
         match self.outside.end(store, &what) {
             Ended::All => self.window.delete(store),
-            Ended::NotYet => {
-                self.window.keep();
-                if !self.deleting.contains(&what) {
-                    self.deleting.push(what);
-                }
-            }
-            Ended::No => self.window.keep(),
+            Ended::NotYet | Ended::No => self.window.keep(),
         }
     }
 
-    /// Delete each thing the person said yes to whose files have ended since. Says whether that
-    /// changed anything.
+    /// Make the delete that waited for files to end, if they did as they should. Says whether it
+    /// waits no more.
     fn delete_ended(&mut self, store: &impl Store) -> bool {
-        let mut changed = false;
-        for what in std::mem::take(&mut self.deleting) {
-            match self.outside.end(store, &what) {
-                Ended::NotYet => {
-                    self.deleting.push(what);
-                    continue;
-                }
-                Ended::All => {
-                    if let Err(why) = self.window.remove(store, &what) {
-                        self.outside.tell(&what.path, why);
-                    }
-                }
-                Ended::No => {}
+        let Some((what, is_deleted)) = self.outside.ended() else {
+            return false;
+        };
+        if is_deleted {
+            if let Err(why) = self.window.remove(store, &what) {
+                self.outside.tell(&what.path, why);
             }
-            changed = true;
         }
-        changed
+        true
     }
 
     /// Ask that the selected file be opened in another program, or say that the person is done with

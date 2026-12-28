@@ -27,25 +27,30 @@ store: its tests run against a stand-in for one.
   picks there are copied into the open folder. Export… saves a copy of a file into a folder the
   person picks the same way. A name that is taken is kept, and the file that comes is `name (2)`.
   Files is never told where on the computer that was.
-- What Files has to say is one line at the bottom of the window, and with nothing to say there is
-  none. It says how many files are being copied, and then how it ended, until the next click on
-  anything else: how many came, each that was left out and why, or that it was cut short, which is
-  said when Files next starts. While files are being copied it offers no other Import or Export. It
-  says why a file could not be deleted or put back, and that a selected file is no longer there.
+- What Files has to say is at the bottom of the window: a line for each thing, one above another,
+  which wraps where it is long. With nothing to say there is none. It says how many files are being
+  copied, and then how it ended, until the next click on anything else: how many came, each that was
+  left out and why, or that it was cut short, which is said when Files next starts. While files are
+  being copied it offers no other Import or Export. It says why a file could not be deleted or put
+  back, and that a selected file is no longer there.
 - Open externally… asks that the file be opened in the computer's own program for its kind. Kotton
   asks the person first, on a card of its own. While it asks, the row of the file says `Waiting for
-  your answer`. While the file is open its row has a small pencil, and the line at the bottom names
-  it and offers Done editing, since no computer says when a program is done with a file. With more
-  than one open it counts them, and lists them when it is chosen, each with its own Done editing.
-  Once a file is closed the list is read again. In that line, once and until the next click, Files
+  your answer`. While the file is open its row has a small pencil, and a line at the bottom names it
+  and offers Done editing, since no computer says when a program is done with a file. With more than
+  one open it counts them, and lists them when it is chosen, each with its own Done editing. Once a
+  file is closed the list is read again. At the bottom too, once and until the next click, Files
   says why a file was not opened or a save did not come back, that the earlier version is in Trash,
   under which other name an edit was saved where the file had changed here meanwhile, and, once it
   is closed, that later saves in the other program won't come back. Where a program still uses the
   copy after Done editing, it says so while the file is selected.
 - To delete a file that is open externally, or a folder that holds one, asks once and says that
-  later saves won't come back. Files then ends each as Done editing does, waits for its last save,
-  and deletes. Where one cannot be ended, or its last save does not come back, nothing is deleted
-  and Files says so. While Kotton asks about a file, that is to be answered first.
+  later saves won't come back. Files then ends each as Done editing does, and deletes only when
+  Kotton says that every one of them is closed, with no trouble and no edit kept under another name.
+  Anything else ends that delete at once: a new trouble while a file is still open, a copy that a
+  program still holds, a file Kotton says nothing of, or an end that is refused. Then nothing is
+  deleted, Files says so, and a file that closes later is not deleted for it. One delete waits at a
+  time, and another is not asked until it is over. While Kotton asks about a file, that is to be
+  answered first.
 - Trash lists the files that are kept, newest first: name, where it was, size, when it
   was deleted and how many days are left, a part of a day counted as one. A folder is there as the
   files that were in it. A narrow window leaves out the size and then the day. Put back returns a
@@ -57,8 +62,9 @@ store: its tests run against a stand-in for one.
   click does not confirm within half a second. Cancel answers at once.
 - Trash is there only where the person's whole tree is Files' to see. Kotton answers
   for no less, and then the sidebar has no such row.
-- A name is shown with every space it has. A long one is cut off in its row, and the row
-  carries the whole of it as its `title`, for a window that shows one.
+- A name is shown with every space it has. A long one is cut in the middle in its row, so that its
+  ending is in view, and the row carries the whole of it as its `title`, for a window that shows
+  one.
 - A long folder is drawn 200 rows at a time, with `Show more` under them, and read from the
   store at most 1024 entries at a time. The store gives a folder in the order of its names'
   bytes, so in a folder of more than 1024 entries one read later can sort above rows already

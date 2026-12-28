@@ -26,13 +26,16 @@ const LENGTHS: &[(&str, u32)] = &[
     ("menu-width", 208),
     ("list-min", 320),
     ("list-max", 440),
-    ("strip-height", 40),
+    ("strip-height", STRIP),
     ("ask-width", 360),
 ];
 
 /// The side of the three dots at the end of a row, and the height of one item of a menu.
 const DOTS: u32 = 28;
 const ITEM: u32 = 32;
+
+/// The least height of a line at the bottom of the window.
+const STRIP: u32 = 40;
 
 /// The kit's, which it keeps to itself: a row, a hair, and the two smallest gaps.
 const ROW: u32 = 44;
@@ -56,12 +59,13 @@ const SHADES: [(&str, &str, &str); 2] = [
 /// row can be up to its own height lower, so a menu can go over the dots a little early.
 ///
 /// Nothing tells an app how tall its window is or where in it a row is drawn, so the sheet
-/// decides: the sum is the whole way up or none of it.
-pub fn menu_top(y: f64, items: u32, lines: u32) -> String {
+/// decides: the sum is the whole way up or none of it. A menu ends above the `strips` at the bottom
+/// of the window.
+pub fn menu_top(y: f64, items: u32, lines: u32, strips: u32) -> String {
     let tall = items * ITEM + lines * (HAIR + 2 * GAP_SMALL) + 2 * (GAP_SMALL + HAIR);
     let below = (ROW + DOTS) / 2 + GAP_SMALL;
     let up = DOTS + 2 * GAP_SMALL + tall;
-    let end = y.round() + f64::from(below + tall + GAP);
+    let end = y.round() + f64::from(below + tall + GAP + strips * STRIP);
     format!("top:calc({below}px + clamp(-{up}px, (100vh - {end}px) * 9999, 0px))")
 }
 

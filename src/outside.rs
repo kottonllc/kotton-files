@@ -35,24 +35,22 @@ pub struct Standing {
     pub trouble: Option<String>,
 }
 
-impl Standing {
-    /// Whether the file is closed and its last save is not here, from how it stood `before` it was
-    /// ended. A trouble that says an edit was kept under another name is none.
-    fn lost_a_save(&self, before: &Standing) -> bool {
-        let is_kept = self.beside.is_some()
-            && (self.beside != before.beside || self.trouble == before.trouble);
-        self.state == OutsideState::Closed && self.trouble.is_some() && !is_kept
-    }
+/// What the person said yes to deleting, once the files that were open in it have ended.
+#[derive(Debug)]
+struct Pending {
+    what: Entry,
+    /// Those files, as each stood when the person said so.
+    files: Vec<Standing>,
 }
 
-/// How it went to end the files that are open in what is to be deleted.
+/// Whether what the person said yes to is deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// None of them is open, and each last save came back.
+    /// It is: nothing in it is open.
     All,
-    /// Kotton is ending some.
+    /// Not yet: Kotton was asked to end what is open in it.
     NotYet,
-    /// It is not to be deleted now, and why is told.
+    /// It is not, and why is told.
     No,
 }
 
@@ -62,8 +60,8 @@ pub struct Outside {
     /// The file asked for last. The ask leaves with the answer to the click, so until Kotton says
     /// that something changed, what it answers of this file is how an ask before stood.
     asked: Option<At>,
-    /// The files Kotton was asked to end so that they can be deleted, as each stood then.
-    ending: Vec<Standing>,
+    /// The one delete that waits for files to end.
+    pending: Option<Pending>,
     /// What the person is told, until their next click.
     told: Vec<Line>,
 }
@@ -107,58 +105,67 @@ impl Outside {
         self.within(what, OutsideState::Open).next().is_some()
     }
 
-    /// Whether the person is being asked about it, or about a file in it. If so, that is told.
-    pub fn is_asking(&mut self, what: &Entry) -> bool {
+    /// Whether it cannot be deleted now: another delete waits, or the person is being asked about it
+    /// or about a file in it. If so, that is told.
+    pub fn is_held(&mut self, what: &Entry) -> bool {
         let asking = self.within(what, OutsideState::Asking).next();
-        let Some(path) = asking.map(|file| file.at.path.clone()) else {
-            return false;
+        let (path, why) = match asking.map(|file| file.at.path.clone()) {
+            _ if self.pending.is_some() => (what.path.clone(), words::FIRST_DELETE),
+            Some(path) => (path, words::ANSWER_FIRST),
+            None => return false,
         };
-        self.tell(&path, words::ANSWER_FIRST);
+        self.tell(&path, why);
         true
     }
 
-    /// End what is open in something that is to be deleted, as Done editing does, and say how far
-    /// that is. Asked again each time Kotton says that something changed.
+    /// End what is open in something the person said yes to deleting, as Done editing does.
     pub fn end(&mut self, store: &impl Store, what: &Entry) -> Ended {
-        let ended = self.ends(store, what);
-        if ended != Ended::NotYet {
-            self.ending.retain(|file| !what.holds(&file.at.path));
+        if self.is_held(what) {
+            return Ended::No;
         }
-        ended
+        let files: Vec<Standing> = self.within(what, OutsideState::Open).cloned().collect();
+        if files.is_empty() {
+            return Ended::All;
+        }
+        if files.iter().any(|f| store.close_outside(&f.at).is_err()) {
+            self.tell(&what.path, words::not_ended(what.is_dir));
+            return Ended::No;
+        }
+        let what = what.clone();
+        self.pending = Some(Pending { what, files });
+        Ended::NotYet
     }
 
-    fn ends(&mut self, store: &impl Store, what: &Entry) -> Ended {
-        if self.is_asking(what) {
-            return Ended::No;
-        }
-        let open = self.within(what, OutsideState::Open).cloned();
-        let mut open: Vec<Standing> = open.collect();
-        open.retain(|file| !self.ending.iter().any(|before| before.at == file.at));
-        let asks = !open.is_empty();
-        for file in open {
-            match store.close_outside(&file.at) {
-                Err(answer) if !words::not_open(&answer) => {
-                    self.tell(&file.at.path, words::NOT_ENDED);
-                    return Ended::No;
+    /// The delete that waited, once it waits no more, and whether to make it: only where every file
+    /// is seen to be closed, with no trouble and no edit kept under another name. Where one is
+    /// anything else but open as it was, nothing is deleted, then or later, and that is told.
+    pub fn ended(&mut self) -> Option<(Entry, bool)> {
+        let Pending { what, files } = self.pending.as_ref()?;
+        let mut waits = false;
+        let mut is_clean = self.within(what, OutsideState::Asking).next().is_none();
+        for before in files {
+            let now = self.files.iter().find(|file| file.at == before.at);
+            match now {
+                Some(now) if now.beside.is_some() => is_clean = false,
+                Some(now) if now.state == OutsideState::Closed => is_clean &= now.trouble.is_none(),
+                Some(now) if now.state == OutsideState::Open => {
+                    waits = true;
+                    is_clean &= now.trouble.is_none() || now.trouble == before.trouble;
                 }
-                _ => self.ending.push(file),
+                _ => is_clean = false,
             }
         }
-        if asks {
-            self.hear(store);
+        // One opened since is not among those the person was told of.
+        let is_asked = |file: &Standing| files.iter().any(|before| before.at == file.at);
+        is_clean &= self.within(what, OutsideState::Open).all(is_asked);
+        if waits && is_clean {
+            return None;
         }
-        if self.is_open(what) {
-            return Ended::NotYet;
+        let what = self.pending.take()?.what;
+        if !is_clean {
+            self.tell(&what.path, words::not_ended(what.is_dir));
         }
-        let lost = self.ending.iter().find(|before| {
-            let after = self.files.iter().find(|file| file.at == before.at);
-            what.holds(&before.at.path) && after.is_some_and(|after| after.lost_a_save(before))
-        });
-        if let Some(path) = lost.map(|file| file.at.path.clone()) {
-            self.tell(&path, words::NOT_ENDED);
-            return Ended::No;
-        }
-        Ended::All
+        Some((what, is_clean))
     }
 
     /// Kotton said that something changed, so what it answers now is of the last ask too.
@@ -184,7 +191,8 @@ impl Outside {
             let was_open = before.is_some_and(|before| before.state == OutsideState::Open);
             let over = matches!(file.state, OutsideState::Closed | OutsideState::NotRemoved);
             // Of one that is being deleted the question has said so.
-            let is_ending = self.ending.iter().any(|ending| ending.at == file.at);
+            let pending = self.pending.iter().flat_map(|pending| &pending.files);
+            let is_ending = pending.into_iter().any(|ending| ending.at == file.at);
             if was_open && over && !is_ending {
                 news.push(words::DONE);
             }
