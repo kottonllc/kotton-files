@@ -15,7 +15,8 @@ use kotton_sdk::state::register_rerender;
 
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
-use crate::screen::{Foot, Go, Question, Screen, Up};
+use crate::outside::At;
+use crate::screen::{Foot, Go, Heading, Question, Screen, Side, Up};
 use crate::store::{now, Tree};
 use crate::tokens;
 use crate::window::{Body, End, Entry};
@@ -26,13 +27,10 @@ kotton_sdk::app_state!(Screen);
 // Words in a flex box, such as a button, are in an element of their own. Blitz gives words that lie
 // loose in one their colour once, and they would keep it when the theme changed.
 
-/// Draw the window as Files starts, over the top of the tree. What no first draw needs is asked
-/// after it.
+/// Draw the window as Files starts, over the top of the first drive. What no first draw needs is
+/// asked after it.
 pub fn launch(surface: SurfaceRef) {
-    mutate(|screen| {
-        screen.go(&Tree, &Go::Folder(String::new()));
-        screen.look(&Tree, true);
-    });
+    mutate(|screen| _ = screen.look(&Tree, true));
     init_vdom(surface.clone(), Files);
     register_rerender(rerender);
     commit_component(&surface, Files);
@@ -82,6 +80,10 @@ pub fn Files() -> Element {
             Sidebar {}
             if state(|s| s.deleted.is_some()) {
                 Deleted {}
+            } else if state(|s| s.has_nothing()) {
+                div { class: "main",
+                    div { class: "empty", div { "{words::NO_DRIVES}" } }
+                }
             } else {
                 Folder {}
             }
@@ -102,34 +104,58 @@ fn close(_: Event<MouseData>) {
 
 #[component]
 fn Sidebar() -> Element {
+    let (trash, drives): (Vec<Side>, Vec<Side>) = state(|s| {
+        s.sidebar()
+            .into_iter()
+            .partition(|side| side.to == Go::Deleted)
+    });
     rsx! {
         div { class: "sidebar", role: "navigation", "aria-label": "Places",
-            for (name , to , here) in state(|s| s.sidebar()) {
-                SideRow { key: "{name}", name, to, here }
+            div { class: "drives",
+                for side in drives {
+                    SideRow { key: "{side.to:?}", side: side.clone() }
+                }
+            }
+            for side in trash {
+                SideRow { key: "{side.to:?}", side: side.clone() }
             }
         }
     }
 }
 
 #[component]
-fn SideRow(name: &'static str, to: Go, here: bool) -> Element {
-    let last = if to == Go::Deleted { " last" } else { "" };
-    let chosen = if here { " chosen" } else { "" };
-    let shape = match name {
-        "Documents" => Shape::Page,
-        "Photos" => Shape::Picture,
-        _ if to == Go::Deleted => Shape::Bin,
-        _ => Shape::Tray,
+fn SideRow(side: Side) -> Element {
+    let Side {
+        name,
+        says,
+        away,
+        to,
+        here,
+    } = side;
+    let (kind, shape) = match (&to, away) {
+        (Go::Deleted, _) => ("last", Shape::Bin),
+        (_, true) => ("drive", Shape::Drives),
+        (_, false) => ("drive", Shape::Drive),
     };
+    let chosen = if here { " chosen" } else { "" };
+    let title = says
+        .as_ref()
+        .map_or(name.clone(), |says| format!("{name}\n{says}"));
     rsx! {
         div {
-            class: "side-row{last}{chosen}",
+            class: "side-row {kind}{chosen}",
             role: "button",
             tabindex: "0",
+            title,
             "aria-current": if here { "page" } else { "false" },
             onclick: move |_| update(|s| s.go(&Tree, &to)),
             Icon { shape }
-            div { class: "name", "{name}" }
+            div { class: "words",
+                div { class: "name", "{name}" }
+                if let Some(says) = says {
+                    div { class: "under", "{says}" }
+                }
+            }
         }
     }
 }
@@ -137,12 +163,13 @@ fn SideRow(name: &'static str, to: Go, here: bool) -> Element {
 #[component]
 fn Folder() -> Element {
     let (folder, body) = state(|s| (s.window.folder().to_owned(), s.window.body()));
-    // The path and the list are each a list of one, keyed by the folder, so that both are new
-    // elements in each folder and start at their tops.
+    let key = state(|s| s.window.dir().row(&folder));
+    // The path and the list are each a list of one, keyed by the drive and the folder, so that both
+    // are new elements in each folder and start at their tops.
     rsx! {
         div { class: "main",
-            for (folder , path) in [(folder.clone(), state(|s| s.path()))] {
-                Bar { key: "{folder}", path, deletes: !folder.is_empty() }
+            for (key , path) in [(key.clone(), state(|s| s.path()))] {
+                Bar { key: "{key}", path, deletes: !folder.is_empty() }
             }
             match body {
                 Body::Empty => rsx! {
@@ -155,8 +182,8 @@ fn Folder() -> Element {
                     }
                 },
                 Body::Rows => rsx! {
-                    for folder in [folder] {
-                        Rows { key: "{folder}" }
+                    for key in [key] {
+                        Rows { key: "{key}" }
                     }
                 },
             }
@@ -165,25 +192,39 @@ fn Folder() -> Element {
     }
 }
 
-/// Where the person is, each step a way back, and what can be done with the folder there.
+/// Where the person is, each step a way back, what Kotton says of the drive, and what can be done
+/// with the folder there.
 #[component]
 fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
     let last = path.len() - 1;
     rsx! {
         div { class: "bar",
-            div { class: "path", role: "navigation", "aria-label": "Path",
-                for (i , (name , to)) in path.into_iter().enumerate() {
-                    div { key: "{i}", class: "step",
-                        if i > 0 {
-                            Icon { shape: Shape::Arrow }
+            div { class: "heading",
+                div { class: "path", role: "navigation", "aria-label": "Path",
+                    for (i , (name , to)) in path.into_iter().enumerate() {
+                        div { key: "{i}", class: "step",
+                            if i > 0 {
+                                Icon { shape: Shape::Arrow }
+                            }
+                            div {
+                                class: if i == last { "crumb here" } else { "crumb" },
+                                role: "button",
+                                tabindex: "0",
+                                onclick: move |_| update(|s| s.go(&Tree, &to)),
+                                "{name}"
+                            }
                         }
-                        div {
-                            class: if i == last { "crumb here" } else { "crumb" },
-                            role: "button",
-                            tabindex: "0",
-                            onclick: move |_| update(|s| s.go(&Tree, &to)),
-                            "{name}"
+                    }
+                }
+                if let Some(Heading { keeps, copies, lit }) = state(|s| s.heading()) {
+                    div { class: "facts",
+                        div { class: "keeps",
+                            if lit {
+                                div { class: "dot" }
+                            }
+                            div { "{keeps}" }
                         }
+                        div { "{copies}" }
                     }
                 }
             }
@@ -194,16 +235,6 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
                     }
                     if deletes {
                         Button { says: "Delete folder", onclick: move |_| act(Does::AskFolder) }
-                    }
-                    if state(|s| s.offers_deleted()) {
-                        div {
-                            class: "button bin",
-                            role: "button",
-                            tabindex: "0",
-                            "aria-label": words::DELETED,
-                            onclick: move |_| update(|s| s.go(&Tree, &Go::Deleted)),
-                            Icon { shape: Shape::Bin }
-                        }
                     }
                 }
             }
@@ -419,7 +450,7 @@ fn Said(line: Line, done: bool) -> Element {
         problem,
         of,
     } = line;
-    let is_name = of.as_deref().map(words::last) == Some(says.as_str());
+    let is_name = of.as_ref().map(|at| words::last(&at.path)) == Some(says.as_str());
     let is_open = is_name && more == words::IS_OPEN;
     let class = match (is_open, problem) {
         (true, _) => "what",
@@ -435,9 +466,13 @@ fn Said(line: Line, done: bool) -> Element {
                 div { class, "{more}" }
             }
             if done {
-                if let Some(path) = of {
+                if let Some(at) = of {
+                    if let Some(drive) = state(|s| s.name_among(at.dir)) {
+                        div { "·" }
+                        div { class: "in", "{drive}" }
+                    }
                     div { "·" }
-                    DoneEditing { path }
+                    DoneEditing { at }
                 }
             }
         }
@@ -445,13 +480,13 @@ fn Said(line: Line, done: bool) -> Element {
 }
 
 #[component]
-fn DoneEditing(path: String) -> Element {
+fn DoneEditing(at: At) -> Element {
     rsx! {
         div {
             class: "act",
             role: "button",
             tabindex: "0",
-            onclick: move |_| update(|s| s.done(&Tree, &path)),
+            onclick: move |_| update(|s| s.done(&Tree, &at)),
             div { "Done editing" }
         }
     }
@@ -459,7 +494,7 @@ fn DoneEditing(path: String) -> Element {
 
 /// How many files are open in another program, and each of them once that is chosen.
 #[component]
-fn OpenFiles(files: Vec<String>) -> Element {
+fn OpenFiles(files: Vec<At>) -> Element {
     let is_up = state(|s| s.up() == Some(&Up::Open));
     let count = words::open_count(files.len());
     rsx! {
@@ -475,11 +510,14 @@ fn OpenFiles(files: Vec<String>) -> Element {
             }
             if is_up {
                 div { class: "files", role: "group", "aria-label": words::OPEN,
-                    for path in files {
-                        div { key: "{path}", class: "item", title: "{path}",
+                    for at in files {
+                        div { key: "{at.dir.row(&at.path)}", class: "item", title: "{at.path}",
                             Icon { shape: Shape::File }
-                            Name { name: words::last(&path) }
-                            DoneEditing { path: path.clone() }
+                            Name { name: words::last(&at.path) }
+                            if let Some(drive) = state(|s| s.name_among(at.dir)) {
+                                div { class: "cell in", "{drive}" }
+                            }
+                            DoneEditing { at: at.clone() }
                         }
                     }
                 }
@@ -549,7 +587,7 @@ fn DeletedRows() -> Element {
     let now = now();
     let Some((rows, end, chosen)) = state(|s| {
         let deleted = s.deleted.as_ref()?;
-        let chosen = deleted.picked().map(|(file, _)| file.id.clone());
+        let chosen = deleted.picked().map(|(file, _)| file.row());
         Some((deleted.rows().to_vec(), deleted.end(), chosen))
     }) else {
         return rsx! {};
@@ -558,8 +596,9 @@ fn DeletedRows() -> Element {
         div { class: "list deleted", role: "list",
             for file in rows {
                 DeletedRow {
-                    key: "{file.id}",
-                    chosen: chosen.as_ref() == Some(&file.id),
+                    key: "{file.row()}",
+                    chosen: chosen.as_ref() == Some(&file.row()),
+                    drive: state(|s| s.name_among(file.dir)),
                     ago: words::deleted(file.deleted, now),
                     left: words::left(file.expires, now),
                     file: file.clone(),
@@ -571,8 +610,14 @@ fn DeletedRows() -> Element {
 }
 
 #[component]
-fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Element {
-    let (id, row) = (file.id.clone(), file.id.clone());
+fn DeletedRow(
+    file: Rc<Kept>,
+    #[props(!optional)] drive: Option<String>,
+    ago: String,
+    left: String,
+    chosen: bool,
+) -> Element {
+    let (id, row) = (file.row(), file.row());
     let (name, place) = (file.name(), words::short_place(file.place()));
     let size = words::size(file.size);
     rsx! {
@@ -585,11 +630,14 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             oncontextmenu: move |event| open_menu(&row, &event),
             Icon { shape: Shape::File }
             Name { name }
+            if let Some(drive) = drive {
+                div { class: "cell from", title: "{drive}", "{words::cut(&drive)}" }
+            }
             div { class: "cell place", title: "{file.place()}", "{place}" }
             div { class: "cell size", "{size}" }
             div { class: "cell ago", "{ago}" }
             div { class: "cell left", "{left}" }
-            Actions { row: file.id.clone() }
+            Actions { row: file.row() }
         }
     }
 }
@@ -632,10 +680,9 @@ enum Shape {
     Pencil,
     Dots,
     Up,
-    // The four of the sidebar.
-    Tray,
-    Page,
-    Picture,
+    // The three of the sidebar: a drive this device keeps, one kept elsewhere, and Trash.
+    Drive,
+    Drives,
     Bin,
 }
 
@@ -666,14 +713,11 @@ impl Shape {
             Shape::Pencil => ("M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4", "none", p.quiet, "1.8"),
             Shape::Dots => ("M6 12h.01M12 12h.01M18 12h.01", "none", p.quiet, "2.6"),
             Shape::Up => ("M6 15l6-6 6 6", "none", p.accent, "2.2"),
-            Shape::Tray => line(
-                "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+            Shape::Drive => line(
+                "M5 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM7 14h6M17 14h.01",
             ),
-            Shape::Page => line(
-                "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6",
-            ),
-            Shape::Picture => line(
-                "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 17l5-5 4 4 3-3 6 5M15 8.5h.01",
+            Shape::Drives => line(
+                "M8 13H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3M10 10h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z",
             ),
             Shape::Bin => line("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"),
         }

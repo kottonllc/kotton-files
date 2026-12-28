@@ -7,12 +7,22 @@ store: its tests run against a stand-in for one.
 
 ## What it does
 
-- It opens on the top of the person's files and lists a folder: folders first, then files, by
+- It opens on the top of the person's first drive and lists a folder: folders first, then files, by
   name. A file shows its size and a folder shows none. Each shows when it was changed, except
   where there is no room for it beside a name.
-- A sidebar leads to the person's files, to Documents and Photos while there is a folder of that
-  name at the top, and to Trash, and marks where the person is. A window at most 560
-  pixels wide hides it, and has a button beside the path that opens Trash.
+- A sidebar has a row for each of the person's drives, in the order Kotton gives them, and one for
+  Trash, and marks where the person is. Under a drive's name is who keeps it: `Only on this
+  computer`, or `Kept by` its keeper. A window at most 560 pixels wide has the sidebar along its
+  top, with the names alone. With no drive there is Trash alone, and the window says `No drives
+  yet.`
+- A click on a drive opens its top folder. Above the list is its name, who keeps it and how many
+  copies there are, with a dot where this computer keeps it. Kotton is asked that each time the
+  drive is opened. Where Kotton cannot say what a drive is, its row has the name `Drive`, and its
+  place in the order where there are more of those, and nothing is said of it.
+- Everything is done in the drive it is shown in. When Kotton says that the drives changed, and when
+  the window gains focus, Files asks which there are and what each is. The open drive stays open,
+  also under a new name, and where it is gone the first is shown. Files keeps the directory of each
+  drive it was given, so nothing asked of one can go to another.
 - A click on a folder opens it, and a click on a row within half a second after does nothing, so a
   double click opens that folder alone. The row above the list shows where the person is, and a
   click on any part of it goes there, or lists the open folder again.
@@ -29,7 +39,8 @@ store: its tests run against a stand-in for one.
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
 - Import, beside the path of any folder, opens the computer's own dialog, and the files the person
-  picks there are copied into the open folder. Export… saves a copy of a file into a folder the
+  picks there are copied into the open folder. One import or export is at a time, whichever drive it
+  is of, and how it goes is said in all of them. Export… saves a copy of a file into a folder the
   person picks the same way. A name that is taken is kept, and the file that comes is `name (2)`.
   Files is never told where on the computer that was.
 - What Files has to say is at the bottom of the window: a line for each thing, one above another,
@@ -40,17 +51,17 @@ store: its tests run against a stand-in for one.
   back, and that a selected file is no longer there.
 - Open externally… asks that the file be opened in the computer's own program for its kind. Kotton
   asks the person first, on a card of its own. While it asks, the row of the file says `Waiting for
-  your answer`. While the file is open its row has a small pencil, or `Saving…` in its place while
-  a save from the other program comes in, and a line at the bottom names it
-  and offers Done editing, since no computer says when a program is done with a file. With more than
-  one open it counts them, and lists them when it is chosen, each with its own Done editing. Once a
-  file is closed the list is read again. At the bottom too, once and until the next click, Files
-  says why a file was not opened or a save did not come back, that the earlier version is in Trash,
-  under which other name an edit was saved where the file had changed here meanwhile, and, once it
-  is closed, that later saves in the other program won't come back. Where a program still uses the
-  copy after Done editing, it says so while the file is selected. Where a lock, or Kotton quitting
-  or stopping, closed an open file, Files says so once when it next starts, naming no file, until
-  the next click.
+  your answer`. While the file is open its row has a small pencil, or `Saving…` in its place while a
+  save from the other program comes in, and a line at the bottom names it and offers Done editing,
+  since no computer says when a program is done with a file. With more than one open it counts them,
+  in all drives, and lists them when it is chosen, each with its own Done editing. Where there is
+  more than one drive it says which each is in. Once a file is closed the list is read again. At the
+  bottom too, once and until the next click, Files says why a file was not opened or a save did not
+  come back, that the earlier version is in Trash, under which other name an edit was saved where
+  the file had changed here meanwhile, and, once it is closed, that later saves in the other program
+  won't come back. Where a program still uses the copy after Done editing, it says so while the file
+  is selected. Where a lock, or Kotton quitting or stopping, closed an open file, Files says so once
+  when it next starts, naming no file, until the next click.
 - To delete a file that is open externally, or a folder that holds one, asks once and says that
   later saves won't come back. Files then ends each as Done editing does, and deletes only when
   Kotton says that every one of them is closed, with no trouble and no edit kept under another name.
@@ -59,17 +70,18 @@ store: its tests run against a stand-in for one.
   deleted, Files says so, and a file that closes later is not deleted for it. One delete waits at a
   time, and another is not asked until it is over. While Kotton asks about a file, that is to be
   answered first.
-- Trash lists the files that are kept, newest first: name, where it was, size, when it
-  was deleted and how many days are left, a part of a day counted as one. A folder is there as the
-  files that were in it. A narrow window leaves out the size and then the day. Put back returns a
-  file to where it was. Where something else is now there, Files says so and offers to keep both,
-  the returned one under a second name such as `letter (2).pdf`, of which it tries twenty. Delete
-  asks first, and there is no way back from it.
+- Trash is one list of the files that are kept in every drive, newest first: name, its drive where
+  there is more than one, the folder it was in, size, when it was deleted and how many days are
+  left, a part of a day counted as one. A folder is there as the files that were in it. A narrow
+  window leaves out the size, and then the day and, beside the name of a drive, the folder. Put back
+  returns a file to where it was in the drive it was deleted from. Where something else is now
+  there, Files says so and offers to keep both, the returned one under a second name such as `letter
+  (2).pdf`, of which it tries twenty. Delete asks first, and there is no way back from it.
 - A button that confirms, which is Delete or Keep both, answers only once its
   question has been there for half a second. A click on it before that does nothing, so a double
   click does not confirm within half a second. Cancel answers at once.
-- Trash is there only where the person's whole tree is Files' to see. Kotton answers
-  for no less, and then the sidebar has no such row.
+- Trash is there only where the whole of a drive is Files' to see. Kotton answers for no less, and
+  where that is so of no drive the sidebar has no such row.
 - A name is shown with every space it has. A long one is cut in the middle in its row, so that its
   ending is in view, and the row carries the whole of it as its `title`, for a window that shows
   one.
@@ -79,7 +91,8 @@ store: its tests run against a stand-in for one.
   drawn, and a press of `Show more` can add more than 200 rows.
 - A folder that cannot be read says so, with a way to try again.
 - To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
-  reads only what it changes: to open a folder or Trash lists that, and to delete a file or put one
+  reads only what it changes: to open a folder lists that, to open a drive asks what it is and lists
+  its top, to open Trash lists what was deleted in each drive, and to delete a file or put one
   back takes its row away and lists nothing. When Kotton says that a transfer or a file open
   externally changed, Files reads how that stands, and the list on show if an import is over, a save
   came back or a file was closed. Kotton says that of an open file only to the start of Files that
@@ -91,9 +104,7 @@ store: its tests run against a stand-in for one.
   window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and
   the place scrolled to are kept, and a selected file that left is said to be gone. A row that
   appears above the ones in sight moves them down by its height. This asks for one page where the
-  folder has fewer than 1024 entries, and otherwise for as many as hold what was read. The sidebar's
-  rows are asked about at the start and when the window gains focus, in three short listings, and
-  follow what is read of the top folder.
+  folder has fewer than 1024 entries, and otherwise for as many as hold what was read.
 - It is dark in a window whose `prefers-color-scheme` is dark and light in any other, and
   changes with it.
 
@@ -109,6 +120,7 @@ tells an app where the person is.
 - Bring in a folder, or export one, or export more than one file at a time.
 - Show how far a copy is, or stop it. Closing the window ends it: the files already copied stay, and
   the one in flight is not kept.
+- Make, rename or change a drive, or move or copy a file to another.
 - Share or search.
 - Open a menu, or move in one, by the keyboard.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
@@ -118,14 +130,15 @@ tells an app where the person is.
 
 ## What it may reach
 
-`manifest.toml` asks to read and write the person's whole tree, and nothing else. Writing is
-what deleting a file takes.
+`manifest.toml` asks to read and write the whole of every drive of the person's, and nothing else.
+Writing is what deleting a file takes.
 
 | Path | What it is |
 |---|---|
 | `manifest.toml` | what the app is and what it asks for |
 | `src/tokens.rs` | the lengths that are only Files', what lies under a menu and a question, and where a menu goes; the colours, the text sizes and the rest are the kit's `look` |
 | `src/style.rs` | the layout beyond the kit's |
+| `src/drives.rs` | what each drive is, and how one held before is found among those read again |
 | `src/screen.rs` | the sidebar, which of the next two the window shows, the menu, the question and the line at the bottom |
 | `src/window.rs`, `src/deleted.rs` | a folder and Trash: what each shows, and what each click does |
 | `src/outside.rs` | the files open in another program: what Kotton says of each, and what is told of it |

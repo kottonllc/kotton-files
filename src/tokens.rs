@@ -6,11 +6,16 @@
 pub const NO_WHEN: u32 = 480;
 
 /// Below this width the size of a deleted file does, and below the second when it was deleted.
-pub const NO_SIZE: u32 = 900;
-pub const NO_DELETED: u32 = 720;
+pub const NO_SIZE: u32 = 932;
+pub const NO_DELETED: u32 = 752;
+
+/// The width of the sidebar, which is wider than the kit's: a drive has a line under its name.
+pub const SIDE: u32 = 232;
 
 /// In logical pixels.
 const LENGTHS: &[(&str, u32)] = &[
+    ("side-width", SIDE),
+    ("drive-height", 52),
     ("bar-height", 52),
     ("path-max", 100),
     ("crumb-max", 200),

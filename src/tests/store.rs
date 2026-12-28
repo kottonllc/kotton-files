@@ -4,15 +4,18 @@
 
 use std::cell::{Cell, RefCell};
 
-use kotton_sdk::fs::{OutsideState, Transfer};
+use kotton_sdk::fs::{KeeperKind, OutsideState, Transfer};
 
 use crate::deleted::Kept;
-use crate::outside::{At, Dir, Standing};
+use crate::drives::{Dir, Drive, Facts};
+use crate::outside::{At, Standing};
 use crate::window::{Entry, Store};
 
 pub struct Tree;
 
 thread_local! {
+    /// How many drives there are.
+    pub static HELD: Cell<u32> = const { Cell::new(DRIVES) };
     /// How `a.txt` stands in another program, if it was asked for.
     pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
     /// Whether an ask to open a file in another program is taken.
@@ -35,8 +38,41 @@ fn no<T>() -> Result<T, String> {
     Err("the host could not do this".to_owned())
 }
 
+/// How many drives there are to draw at first.
+const DRIVES: u32 = 1;
+
+/// The first drives, of which this device keeps all but the second.
+fn drive(n: u32) -> Drive {
+    let is_here = n != 2;
+    let keeper = if is_here { "Desk PC" } else { "Attic" };
+    Drive {
+        dir: Dir(n),
+        label: "Drive".to_owned(),
+        facts: Some(Facts {
+            name: ["Home", "Household", "Scratch"][n as usize - 1].to_owned(),
+            kept_by: if is_here {
+                KeeperKind::ThisDevice
+            } else {
+                KeeperKind::OwnComputer
+            },
+            keeper: Some(keeper.to_owned()),
+            copies: if is_here { 1 } else { 2 },
+        }),
+    }
+}
+
 impl Store for Tree {
-    fn list(&self, _: &str, _: Option<&str>) -> Result<Vec<Entry>, String> {
+    fn drives(&self) -> Vec<Drive> {
+        note("drives");
+        (1..=HELD.get()).map(drive).collect()
+    }
+
+    fn facts(&self, dir: Dir) -> Option<Facts> {
+        note("facts");
+        drive(dir.0).facts
+    }
+
+    fn list(&self, _: Dir, _: &str, _: Option<&str>) -> Result<Vec<Entry>, String> {
         note("list");
         let entry = |path: &str, is_dir| Entry {
             path: path.to_owned(),
@@ -47,9 +83,10 @@ impl Store for Tree {
         Ok(vec![entry("Notes", true), entry("a.txt", false)])
     }
 
-    fn deleted(&self, _: Option<&str>, _: usize) -> Result<Vec<Kept>, String> {
+    fn deleted(&self, dir: Dir, _: Option<&str>, _: usize) -> Result<Vec<Kept>, String> {
         note("deleted");
         Ok(vec![Kept {
+            dir,
             id: "id0".to_owned(),
             path: "b.txt".to_owned(),
             size: 5,
@@ -58,37 +95,32 @@ impl Store for Tree {
         }])
     }
 
-    fn is_folder(&self, _: &str) -> bool {
-        note("is_folder");
-        false
-    }
-
-    fn delete(&self, _: &str) -> Result<(), String> {
+    fn delete(&self, _: Dir, _: &str) -> Result<(), String> {
         note("delete");
         no()
     }
 
-    fn delete_folder(&self, _: &str) -> Result<(), String> {
+    fn delete_folder(&self, _: Dir, _: &str) -> Result<(), String> {
         note("delete_folder");
         no()
     }
 
-    fn put_back(&self, _: &str, _: Option<&str>) -> Result<bool, String> {
+    fn put_back(&self, _: Dir, _: &str, _: Option<&str>) -> Result<bool, String> {
         note("put_back");
         no()
     }
 
-    fn delete_now(&self, _: &str) -> Result<(), String> {
+    fn delete_now(&self, _: Dir, _: &str) -> Result<(), String> {
         note("delete_now");
         no()
     }
 
-    fn import_into(&self, _: &str) -> Result<(), String> {
+    fn import_into(&self, _: Dir, _: &str) -> Result<(), String> {
         note("import_into");
         no()
     }
 
-    fn export_copy(&self, _: &[String]) -> Result<(), String> {
+    fn export_copy(&self, _: Dir, _: &[String]) -> Result<(), String> {
         note("export_copy");
         no()
     }
@@ -111,11 +143,11 @@ impl Store for Tree {
         no()
     }
 
-    fn outside(&self) -> Vec<Standing> {
+    fn outside(&self, dir: Dir) -> Vec<Standing> {
         note("outside");
         let standing = |state| Standing {
             at: At {
-                dir: Dir::Root,
+                dir,
                 path: "a.txt".to_owned(),
             },
             state,
@@ -124,7 +156,8 @@ impl Store for Tree {
             beside: None,
             trouble: None,
         };
-        OUTSIDE.get().map(standing).into_iter().collect()
+        let state = OUTSIDE.get().filter(|_| dir == Dir(1));
+        state.map(standing).into_iter().collect()
     }
 
     fn outside_cut_short(&self) -> bool {

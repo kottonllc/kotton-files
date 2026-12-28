@@ -16,8 +16,9 @@ use kotton_sdk::render::{
 use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
+use crate::drives::Dir;
 use crate::screen::{Go, Up};
-use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, OUTSIDE, TAKES};
+use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, HELD, OUTSIDE, TAKES};
 use crate::view::{input, launch, mutate, state, Files};
 use crate::words;
 
@@ -81,7 +82,10 @@ impl Drop for Shown {
 fn window(to: Go) -> Shown {
     let sheet = Shown(Rc::default());
     let surface: SurfaceRef = sheet.0.clone();
-    mutate(|screen| screen.go(&Tree, &to));
+    mutate(|screen| {
+        screen.look(&Tree, true);
+        screen.go(&Tree, &to);
+    });
     init_vdom(surface.clone(), Files);
     commit_component(&surface, Files);
     sheet
@@ -92,7 +96,7 @@ fn a_right_click_on_a_row_opens_the_menu_of_that_row() {
     for (to, row, item) in [
         (Go::Folder(String::new()), "Notes", "Delete"),
         (Go::Folder(String::new()), "a.txt", "Open externally…"),
-        (Go::Deleted, "id0", "Put back"),
+        (Go::Deleted, "1:id0", "Put back"),
     ] {
         let sheet = window(to);
         let rows = sheet.hearing("contextmenu");
@@ -145,8 +149,8 @@ fn a_row_is_marked_while_its_file_is_open_and_while_kotton_asks() {
         (OutsideState::Asking, false, true),
         (OutsideState::Closed, false, false),
     ] {
-        OUTSIDE.set(Some(state));
         let sheet = window(Go::Folder(String::new()));
+        OUTSIDE.set(Some(state));
         sheet.drawn();
         mutate(|s| _ = s.told_outside(&Tree));
         rerender();
@@ -317,4 +321,64 @@ fn a_click_asks_about_a_file_opened_before_files_started_and_draws_its_end() {
     assert_eq!(read, ["outside", "list"]);
     assert!(drawn.contains(words::DONE));
     OUTSIDE.set(None);
+}
+
+#[test]
+fn the_sidebar_is_drawn_with_one_drive_and_with_three() {
+    for held in [1, 3] {
+        HELD.set(held);
+        let drawn = window(Go::Folder(String::new())).drawn();
+        for (n, name) in (1..).zip(["Home", "Household", "Scratch"]) {
+            assert_eq!(drawn.contains(name), n <= held, "{name}");
+        }
+        let one = drawn.matches("\"Only on this computer\"").count();
+        assert_eq!(one, held.div_ceil(2) as usize);
+        assert_eq!(drawn.contains("Kept by Attic"), held == 3);
+        assert!(drawn.contains("Trash"));
+    }
+    HELD.set(1);
+}
+
+#[test]
+fn the_heading_is_drawn_with_a_dot_for_a_drive_kept_here() {
+    HELD.set(3);
+    for (n, keeps, copies, is_lit) in [
+        (1, "Desk PC, this computer", "1 copy", true),
+        (2, "Attic keeps it", "2 copies", false),
+    ] {
+        let sheet = window(Go::Drive(Dir(n)));
+        let drawn = sheet.drawn();
+        assert!(drawn.contains(keeps) && drawn.contains(copies), "{keeps}");
+        assert_eq!(drawn.contains("\"dot\""), is_lit, "{keeps}");
+    }
+    HELD.set(1);
+}
+
+#[test]
+fn a_click_on_a_drive_reads_what_it_is_and_its_top_and_no_more() {
+    HELD.set(3);
+    let sheet = window(Go::Folder(String::new()));
+    let hears = sheet.hearing("click");
+    let mut read = Vec::new();
+    for id in hears {
+        let (asked, drawn) = after(&sheet, dom("click", id));
+        if state(|s| s.window.dir()) == Dir(2) {
+            assert!(drawn.contains("Attic keeps it"));
+            read = asked;
+            break;
+        }
+    }
+    assert_eq!(read, ["facts", "list"]);
+    HELD.set(1);
+}
+
+#[test]
+fn with_no_drive_the_window_says_so_and_nothing_else() {
+    HELD.set(0);
+    let drawn = window(Go::Folder(String::new())).drawn();
+    assert!(drawn.contains("No drives yet.") && drawn.contains("Trash"));
+    for other in ["Import", "\"bar\"", "strip", "\"list\""] {
+        assert!(!drawn.contains(other), "{other}");
+    }
+    HELD.set(1);
 }

@@ -9,14 +9,14 @@ use crate::tokens;
 /// Files' own rules, which follow the kit's.
 pub fn css() -> String {
     // Beside the sidebar a list is narrower than its window by that much.
-    let beside = look::SIDEBAR + tokens::NO_WHEN;
+    let beside = tokens::SIDE + tokens::NO_WHEN;
     format!(
         "{}\n{SHEET}\n\
          @media (max-width:{}px){{.when,.outside .says{{display:none}}}}\n\
-         @media (max-width:{}px){{.bin{{display:flex}}}}\n\
+         @media (max-width:{}px){{{ON_TOP}}}\n\
          @media (min-width:{}px) and (max-width:{beside}px){{.when,.outside .says{{display:none}}}}\n\
          @media (max-width:{}px){{.deleted .size{{display:none}}}}\n\
-         @media (max-width:{}px){{.deleted .ago{{display:none}}}}",
+         @media (max-width:{}px){{.deleted .ago,.deleted .from + .place{{display:none}}}}",
         tokens::css(),
         tokens::NO_WHEN,
         look::NARROW,
@@ -26,12 +26,28 @@ pub fn css() -> String {
     )
 }
 
+/// A window with no room for a sidebar beside a folder has it along the top, in one line.
+const ON_TOP: &str = "\
+.screen{flex-direction:column}.main{min-height:0}\
+.sidebar{display:flex;flex-direction:row;width:100%;border-right:none;\
+border-bottom:var(--hair) solid var(--rule)}\
+.drives{flex:1 1 0;min-width:0;flex-direction:row;overflow-x:auto;overflow-y:hidden}\
+.drive{height:var(--side-row-height)}.under{display:none}.last{margin-top:0}";
+
 const SHEET: &str = "\
+.sidebar{width:var(--side-width)}
+.drives{flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;\
+gap:var(--gap-small)}
+.drive{height:var(--drive-height)}
+.words{flex:1 1 auto;min-width:0}
+.under{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-small);\
+color:var(--quiet)}
 .bar{flex-shrink:0;box-sizing:border-box;min-height:var(--bar-height);padding-right:var(--pad);\
 display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--gap);\
 border-bottom:var(--hair) solid var(--rule)}
-.path{flex:1 1 var(--about-width);min-width:0;box-sizing:border-box;max-height:var(--path-max);overflow-y:auto;\
-padding:var(--gap) var(--pad);display:flex;flex-wrap:wrap;align-items:center;\
+.heading{flex:1 1 var(--about-width);min-width:0;padding:var(--gap) 0}
+.path{box-sizing:border-box;max-height:var(--path-max);overflow-y:auto;\
+padding:0 var(--pad);display:flex;flex-wrap:wrap;align-items:center;\
 gap:var(--gap-small)}
 .step{display:flex;align-items:center;gap:var(--gap-small)}
 .crumb{max-width:var(--crumb-max);padding:var(--gap-small) var(--gap);\
@@ -39,9 +55,12 @@ border-radius:var(--radius);color:var(--quiet);cursor:pointer;\
 overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .crumb:hover{background:var(--hover)}
 .here{color:var(--ink);font-weight:var(--weight-strong)}
-.bin{display:none;padding:0 var(--gap)}
+.facts{padding:0 calc(var(--pad) + var(--gap));display:flex;flex-wrap:wrap;gap:0 var(--gap-wide);\
+font-size:var(--text-small);color:var(--quiet)}
+.keeps{display:flex;align-items:center;gap:var(--gap)}
+.dot{flex-shrink:0;width:var(--gap);height:var(--gap);border-radius:var(--gap);\
+background:var(--accent)}
 .choices .button{min-width:var(--choice-width)}
-.choices .bin{min-width:0}
 .choices{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 .bar .choices{padding:var(--gap-small) 0}
 .arrow{flex-shrink:0;width:var(--arrow);height:var(--arrow)}
@@ -50,7 +69,7 @@ overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .when{width:var(--when-width)}
 .outside{display:flex;align-items:center;gap:var(--gap-small)}
 .ago,.left{width:var(--days-width)}
-.place{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:pre}
+.place,.from{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:pre}
 .row .name,.files .name{height:calc(1em * var(--leading));display:flex;flex-wrap:wrap;\
 align-content:flex-start}
 .whole{flex:9999 0 auto}
@@ -89,6 +108,7 @@ font-size:var(--text-small);color:var(--quiet)}
 .strip .long{min-width:0;max-height:var(--title-max);overflow-y:auto;white-space:pre-wrap;\
 overflow-wrap:anywhere}
 .strip .says{color:var(--ink)}
+.in{flex-shrink:1;min-width:0;overflow:hidden;white-space:pre}
 .act{flex-shrink:0;box-sizing:border-box;height:var(--dots);padding:0 var(--gap);display:flex;\
 align-items:center;gap:var(--gap-small);border-radius:var(--radius-inner);color:var(--accent);\
 font-weight:var(--weight-strong);font-size:var(--text-small);white-space:nowrap;cursor:pointer}

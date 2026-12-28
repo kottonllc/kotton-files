@@ -1,18 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
-use kotton_sdk::fs::{LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
+use kotton_sdk::fs::{KeeperKind, LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
 
 use crate::deleted::Kept;
+use crate::drives::Facts;
+use crate::outside::At;
 
-/// What the top of the person's tree is called.
-pub const TOP: &str = "Your files";
+/// All that the window says where the person has no drive.
+pub const NO_DRIVES: &str = "No drives yet.";
 pub const EMPTY: &str = "Nothing here yet.";
 /// What the screen of deleted files is called.
 pub const DELETED: &str = "Trash";
 pub const NOTHING_DELETED: &str = "Trash is empty.";
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
+
+/// Who keeps a drive, as its row in the sidebar says it.
+pub fn kept_by(drive: &Facts) -> String {
+    match (drive.kept_by, &drive.keeper) {
+        (KeeperKind::ThisDevice, _) => "Only on this computer".to_owned(),
+        (_, Some(keeper)) => format!("Kept by {keeper}"),
+        (KeeperKind::OwnComputer, None) => "Kept by your computer".to_owned(),
+        (KeeperKind::Host, None) => "Kept by a host".to_owned(),
+    }
+}
+
+/// Who keeps the open drive, as its heading says it.
+pub fn keeps(drive: &Facts) -> String {
+    match (drive.kept_by, &drive.keeper) {
+        (KeeperKind::ThisDevice, Some(keeper)) => format!("{keeper}, this computer"),
+        (KeeperKind::ThisDevice, None) => "This computer".to_owned(),
+        (_, Some(keeper)) => format!("{keeper} keeps it"),
+        (KeeperKind::OwnComputer, None) => "Your computer keeps it".to_owned(),
+        (KeeperKind::Host, None) => "A host keeps it".to_owned(),
+    }
+}
+
+/// How many places hold all of a drive.
+pub fn copies(n: u32) -> String {
+    if n == 1 {
+        "1 copy".to_owned()
+    } else {
+        format!("{n} copies")
+    }
+}
 
 /// The most characters of a deleted file's folder that its row says. The limit is fixed, because
 /// Files cannot measure its column. A place of up to `PLACE_MAX` characters is shown whole.
@@ -30,10 +62,15 @@ pub fn short_place(place: &str) -> String {
         Some((_, last)) => format!("…/{last}"),
         None => place.to_owned(),
     };
-    if short.chars().count() <= PLACE_MAX {
-        return short;
+    cut(&short)
+}
+
+/// At most [`PLACE_MAX`] characters of a drive's name or a place, with "…" where that is not all.
+pub fn cut(name: &str) -> String {
+    if name.chars().count() <= PLACE_MAX {
+        return name.to_owned();
     }
-    let start: String = short.chars().take(PLACE_MAX - 1).collect();
+    let start: String = name.chars().take(PLACE_MAX - 1).collect();
     format!("{start}…")
 }
 
@@ -56,13 +93,17 @@ pub fn delete_now(name: &str) -> (String, &'static str) {
 }
 
 /// What is asked where a deleted file cannot go back. What is there now can be under its name, or
-/// where its folder was.
-pub fn taken(file: &Kept) -> (String, &'static str) {
+/// where its folder was. A file of no folder goes back to its `drive`.
+pub fn taken(file: &Kept, drive: &str) -> (String, &'static str) {
+    let place = match file.place() {
+        "" => drive,
+        place => place,
+    };
     (
         format!(
             "“{}” can’t go back to “{}”: something else is there now.",
             file.name(),
-            file.place()
+            place
         ),
         "Keep both tries to put it back under a second name.",
     )
@@ -210,14 +251,14 @@ pub struct Line {
     /// Whether `more` is drawn as why something was not done.
     pub problem: bool,
     /// Where the file it is about is, if it is about one.
-    pub of: Option<String>,
+    pub of: Option<At>,
 }
 
 impl Line {
-    /// The same line, about the file at a path.
-    pub fn of(self, path: &str) -> Line {
+    /// The same line, about the file that is there.
+    pub fn of(self, at: &At) -> Line {
         Line {
-            of: Some(path.to_owned()),
+            of: Some(at.clone()),
             ..self
         }
     }
