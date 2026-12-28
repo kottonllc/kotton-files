@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+mod drawn;
+
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -10,10 +12,10 @@ use kotton_sdk::fs::{
 use kotton_sdk::look;
 
 use crate::choices::{self, Does};
-use crate::deleted::{Deleted, Kept, Panel, TRIES};
+use crate::deleted::{Deleted, Kept, Picked, TRIES};
 use crate::outside::{At, Dir, Standing};
-use crate::screen::{Go, Screen};
-use crate::window::{Body, End, Entry, Store, Strip, Window, PAGE, STEP};
+use crate::screen::{Go, Screen, Up};
+use crate::window::{Body, Chosen, End, Entry, Store, Window, PAGE, STEP};
 use crate::{style, tokens, words};
 
 /// A tree of paths, which answers as the contract says. A path ending in `/` is a folder.
@@ -333,10 +335,10 @@ fn a_page_that_cannot_be_read_leaves_the_rows_and_can_be_tried_again() {
 fn delete_asks_once_and_then_deletes() {
     let tree = tree(&["a.txt", "b.txt", "art/"]);
     let mut window = opened(&tree, "");
-    assert_eq!(window.strip(), None);
+    assert_eq!(window.chosen(), None);
 
     window.press(&tree, "a.txt");
-    assert_eq!(window.strip().unwrap().1, Strip::About);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Quiet);
     window.delete(&tree);
     assert_eq!(names(&window), ["art", "a.txt", "b.txt"], "nobody asked");
 
@@ -348,14 +350,14 @@ fn delete_asks_once_and_then_deletes() {
     // To select another file is not to answer for it.
     window.ask();
     window.press(&tree, "b.txt");
-    let (entry, strip) = window.strip().unwrap();
-    assert_eq!((entry.name(), strip), ("b.txt", Strip::About));
+    let (entry, strip) = window.chosen().unwrap();
+    assert_eq!((entry.name(), strip), ("b.txt", Chosen::Quiet));
 
     window.ask();
-    assert_eq!(window.strip().unwrap().1, Strip::Asking);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Asking);
     window.delete(&tree);
     assert_eq!(names(&window), ["art", "a.txt"]);
-    assert_eq!(window.strip(), None);
+    assert_eq!(window.chosen(), None);
     assert_eq!(*tree.paths.borrow(), ["a.txt", "art/"]);
 }
 
@@ -377,7 +379,7 @@ fn a_file_that_cannot_be_deleted_stays_and_says_why() {
         tree.broken.set(Some(answer));
         window.ask();
         window.delete(&tree);
-        assert_eq!(window.strip().unwrap().1, Strip::Kept(why));
+        assert_eq!(window.chosen().unwrap().1, Chosen::Kept(why));
         assert_eq!(names(&window), ["a.txt"]);
     }
 }
@@ -391,15 +393,15 @@ fn a_file_that_is_no_longer_there_loses_its_row_and_its_delete() {
     tree.broken.set(Some("not found"));
     window.delete(&tree);
     assert_eq!(names(&window), ["b.txt"]);
-    let (entry, strip) = window.strip().unwrap();
-    assert_eq!((entry.name(), strip), ("a.txt", Strip::Gone));
+    let (entry, strip) = window.chosen().unwrap();
+    assert_eq!((entry.name(), strip), ("a.txt", Chosen::Gone));
 
     // There is nothing left to ask about.
     window.ask();
-    assert_eq!(window.strip().unwrap().1, Strip::Gone);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Gone);
 
     window.press(&tree, "b.txt");
-    assert_eq!(window.strip().unwrap().1, Strip::About);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Quiet);
 }
 
 #[test]
@@ -411,7 +413,7 @@ fn deleting_the_last_file_leaves_an_empty_folder() {
     window.delete(&tree);
     assert_eq!(window.body(), Body::Empty);
     assert_eq!(window.end(), End::All);
-    assert_eq!(window.strip(), None);
+    assert_eq!(window.chosen(), None);
 }
 
 #[test]
@@ -468,8 +470,8 @@ fn a_file_that_appears_or_leaves_is_seen_without_leaving_the_folder() {
     tree.paths.borrow_mut().retain(|p| p != "Notes/b.txt");
     assert!(window.refresh(&tree));
     assert_eq!(names(&window), ["a.txt", "c.txt", "d.txt"]);
-    let (entry, strip) = window.strip().unwrap();
-    assert_eq!((entry.name(), strip), ("c.txt", Strip::About));
+    let (entry, strip) = window.chosen().unwrap();
+    assert_eq!((entry.name(), strip), ("c.txt", Chosen::Quiet));
     assert_eq!(window.folder(), "Notes");
     assert_eq!(*tree.asked.borrow(), [None, None, None], "one page each");
     assert_eq!(window.listings(), 3);
@@ -490,23 +492,23 @@ fn a_question_stands_while_its_file_does() {
     window.ask();
     tree.paths.borrow_mut().push("c.txt".to_owned());
     window.refresh(&tree);
-    assert_eq!(window.strip().unwrap().1, Strip::Asking);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Asking);
 
     tree.paths.borrow_mut().retain(|p| p != "a.txt");
     window.refresh(&tree);
-    let (entry, strip) = window.strip().unwrap();
-    assert_eq!((entry.name(), strip), ("a.txt", Strip::Gone));
+    let (entry, strip) = window.chosen().unwrap();
+    assert_eq!((entry.name(), strip), ("a.txt", Chosen::Gone));
     window.delete(&tree);
     assert_eq!(names(&window), ["b.txt", "c.txt"]);
 
     // A folder of its name is not the file.
     tree.paths.borrow_mut().push("a.txt/".to_owned());
     window.refresh(&tree);
-    assert_eq!(window.strip().unwrap().1, Strip::Gone);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Gone);
     tree.paths.borrow_mut().retain(|p| p != "a.txt/");
     tree.paths.borrow_mut().push("a.txt".to_owned());
     window.refresh(&tree);
-    assert_eq!(window.strip().unwrap().1, Strip::About);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Quiet);
 }
 
 #[test]
@@ -605,7 +607,7 @@ fn a_name_is_kept_as_it_is() {
 
     // Two names a space apart are two files.
     window.press(&tree, "a  b.txt");
-    assert_eq!(window.strip().unwrap().0.name(), "a  b.txt");
+    assert_eq!(window.chosen().unwrap().0.name(), "a  b.txt");
     window.ask();
     window.delete(&tree);
     assert!(!names(&window).contains(&"a  b.txt"));
@@ -697,17 +699,27 @@ fn the_sheet_names_only_what_the_tokens_define() {
 }
 
 #[test]
-fn the_question_says_where_a_deleted_file_goes() {
-    let (asked, said) = words::delete("a.txt", false);
-    assert_eq!(asked, "Delete “a.txt”?");
-    assert_eq!(said, "It stays in Trash for 30 days.");
-    let (asked, said) = words::delete("Trip", true);
-    assert_eq!(asked, "Delete “Trip” and everything in it?");
-    assert!(said.contains("Trash") && said.contains("30 days"));
-    let (asked, said) = words::delete_now("a.txt");
-    assert_eq!(asked, "Delete “a.txt” for good?");
-    assert!(said.contains("can’t be undone") && said.contains("when they next sync"));
-    assert!(said.ends_with(" Any host keeps its sealed copy for now."));
+fn each_question_says_what_comes_of_a_yes() {
+    let says = |is_dir, open| words::delete("Trip", is_dir, open);
+    let asks = "Delete “Trip”?".to_owned();
+    for (is_dir, open, words) in [
+        (false, false, "It stays in Trash for 30 days."),
+        (true, false, "Its files stay in Trash for 30 days."),
+        (
+            false,
+            true,
+            "It’s open externally. Later saves won’t come back.",
+        ),
+        (
+            true,
+            true,
+            "A file in it is open externally. Later saves won’t come back.",
+        ),
+    ] {
+        assert_eq!(says(is_dir, open), (asks.clone(), words));
+    }
+    let now = ("Delete “Trip” now?".to_owned(), "This can’t be undone.");
+    assert_eq!(words::delete_now("Trip"), now);
 }
 
 #[test]
@@ -757,18 +769,18 @@ fn a_folder_is_deleted_in_one_step_and_the_one_above_it_opens() {
     let tree = tree(&["Photos/", "Photos/Trip/", "Photos/Trip/sea.jpg", "a.txt"]);
     let mut window = opened(&tree, "");
     window.ask_folder();
-    assert_eq!(window.strip(), None, "the top is not asked about");
+    assert_eq!(window.chosen(), None, "the top is not asked about");
 
     window.open(&tree, "Photos/Trip");
     window.ask_folder();
-    let (entry, strip) = window.strip().unwrap();
-    assert_eq!((entry.name(), strip), ("Trip", Strip::Asking));
+    let (entry, strip) = window.chosen().unwrap();
+    assert_eq!((entry.name(), strip), ("Trip", Chosen::Asking));
     window.refresh(&tree);
     tree.paths.borrow_mut().push("Photos/Trip/b.jpg".to_owned());
     window.refresh(&tree);
-    assert_eq!(window.strip().unwrap().1, Strip::Asking);
+    assert_eq!(window.chosen().unwrap().1, Chosen::Asking);
     window.keep();
-    assert_eq!(window.strip(), None);
+    assert_eq!(window.chosen(), None);
     window.delete(&tree);
     assert_eq!(names(&window), ["b.jpg", "sea.jpg"], "it was kept");
 
@@ -776,13 +788,13 @@ fn a_folder_is_deleted_in_one_step_and_the_one_above_it_opens() {
     window.ask_folder();
     window.delete(&tree);
     let why = "This folder could not be deleted.";
-    assert_eq!(window.strip().unwrap().1, Strip::Kept(why));
+    assert_eq!(window.chosen().unwrap().1, Chosen::Kept(why));
     tree.broken.set(None);
     window.ask();
     window.delete(&tree);
     assert_eq!(window.folder(), "Photos");
     assert_eq!(window.body(), Body::Empty);
-    assert_eq!(window.strip(), None);
+    assert_eq!(window.chosen(), None);
     assert_eq!(*tree.paths.borrow(), ["Photos/", "a.txt"]);
     assert_eq!(tree.kept.borrow().len(), 2);
 }
@@ -904,12 +916,12 @@ fn a_deleted_file_goes_back_where_it_was() {
     assert_eq!((file.name(), file.place()), ("b.txt", "Notes"));
     let file = &deleted.rows()[1];
     assert_eq!((file.name(), file.place()), ("a.txt", words::TOP));
-    assert_eq!(deleted.panel(), None);
+    assert_eq!(deleted.picked(), None);
 
     press(&mut deleted, "Notes/b.txt");
     deleted.put_back(&tree);
     assert_eq!(places(&deleted), ["a.txt"]);
-    assert_eq!(deleted.panel(), None);
+    assert_eq!(deleted.picked(), None);
     assert_eq!(*tree.paths.borrow(), ["Notes/", "Notes/b.txt"]);
 
     press(&mut deleted, "a.txt");
@@ -923,9 +935,9 @@ fn where_its_place_is_taken_both_can_be_kept() {
     let (tree, mut deleted) = kept(&there, &["Notes/b.txt"]);
     press(&mut deleted, "Notes/b.txt");
     deleted.keep_both(&tree);
-    assert_eq!(deleted.panel().unwrap().1, Panel::About, "nobody asked");
+    assert_eq!(deleted.picked().unwrap().1, Picked::Quiet, "nobody asked");
     deleted.put_back(&tree);
-    assert_eq!(deleted.panel().unwrap().1, Panel::Taken);
+    assert_eq!(deleted.picked().unwrap().1, Picked::Taken);
     deleted.cancel();
     assert_eq!(places(&deleted), ["Notes/b.txt"], "it was left");
 
@@ -944,8 +956,8 @@ fn a_file_with_no_free_name_stays_deleted_and_says_so() {
     press(&mut deleted, "b.txt");
     deleted.put_back(&tree);
     deleted.keep_both(&tree);
-    let failed = Panel::Failed("This file could not be put back.");
-    assert_eq!(deleted.panel().unwrap().1, failed);
+    let failed = Picked::Failed("This file could not be put back.");
+    assert_eq!(deleted.picked().unwrap().1, failed);
     assert_eq!(places(&deleted), ["b.txt"]);
 }
 
@@ -955,10 +967,10 @@ fn a_file_that_is_no_longer_kept_is_not_said_to_be_in_the_way() {
     press(&mut deleted, "a.txt");
     tree.kept.borrow_mut().remove(0);
     deleted.put_back(&tree);
-    assert_eq!(deleted.panel().unwrap().1, Panel::Gone);
+    assert_eq!(deleted.picked().unwrap().1, Picked::Gone);
     assert_eq!(places(&deleted), ["b.txt"]);
     deleted.ask();
-    assert_eq!(deleted.panel().unwrap().1, Panel::Gone);
+    assert_eq!(deleted.picked().unwrap().1, Picked::Gone);
 }
 
 #[test]
@@ -972,16 +984,16 @@ fn only_a_file_found_in_the_list_again_is_said_to_have_its_place_taken() {
         tree.pages.set(0);
         deleted.put_back(&tree);
         let drawn = places(&deleted).contains(&path);
-        (deleted.panel().unwrap().1, drawn, tree.pages.get())
+        (deleted.picked().unwrap().1, drawn, tree.pages.get())
     };
-    assert_eq!(put_back("00100.txt", None), (Panel::Taken, true, 1));
-    let failed = Panel::Failed("This file could not be put back.");
+    assert_eq!(put_back("00100.txt", None), (Picked::Taken, true, 1));
+    let failed = Picked::Failed("This file could not be put back.");
     let broken = Some("the host could not do this");
     assert_eq!(put_back("00100.txt", broken), (failed, true, 1));
 
     tree.kept.borrow_mut().retain(|k| k.1 != "00101.txt");
     assert_eq!(put_back("00101.txt", broken), (failed, true, 1));
-    assert_eq!(put_back("00101.txt", None), (Panel::Gone, false, 3));
+    assert_eq!(put_back("00101.txt", None), (Picked::Gone, false, 3));
 }
 
 #[test]
@@ -999,7 +1011,7 @@ fn what_is_in_the_way_is_said_of_the_file_and_of_its_folder() {
     press(&mut deleted, "a.txt");
     tree.paths.borrow_mut().push("a.txt".to_owned());
     deleted.put_back(&tree);
-    assert_eq!(deleted.panel().unwrap().1, Panel::Taken);
+    assert_eq!(deleted.picked().unwrap().1, Picked::Taken);
 }
 
 /// Each kind of question on a screen of its own, with what opens it and what says yes to it.
@@ -1029,14 +1041,7 @@ fn questions() -> Vec<(Tree, Screen, Does, Does)> {
 
 /// Whether there is a question on show.
 fn asked(screen: &Screen) -> bool {
-    let choices = match &screen.deleted {
-        Some(deleted) => deleted.panel().map(|(_, p)| choices::deleted(p)),
-        None => screen
-            .window
-            .strip()
-            .map(|(_, s)| choices::listed(s, screen.exports(), screen.outside())),
-    };
-    choices.is_some_and(|c| c.last().is_some_and(|c| c.does == Does::Cancel))
+    screen.question().is_some()
 }
 
 #[test]
@@ -1091,15 +1096,13 @@ fn a_slow_store_takes_none_of_the_wait() {
 }
 
 #[test]
-fn every_question_ends_in_cancel() {
-    for question in [
-        choices::listed(Strip::Asking, true, Some(Does::OpenOutside)),
-        choices::deleted(Panel::Asking),
-        choices::deleted(Panel::Taken),
-    ] {
-        let does: Vec<Does> = question.iter().map(|c| c.does).collect();
-        assert!(does[0].confirms());
-        assert_eq!(does[1..], [Does::Cancel]);
+fn every_question_begins_with_cancel_and_ends_in_its_yes() {
+    for (tree, mut screen, asks, confirms) in questions() {
+        screen.act(&tree, asks, Instant::now);
+        let answers = screen.question().unwrap().answers;
+        let does: Vec<Does> = answers.iter().map(|c| c.does).collect();
+        assert_eq!(does, [Does::Cancel, confirms]);
+        assert!(confirms.confirms());
     }
 }
 
@@ -1158,14 +1161,14 @@ fn delete_now_asks_first() {
     deleted.ask();
     tree.broken.set(Some("the host could not do this"));
     deleted.delete_now(&tree);
-    let failed = Panel::Failed("This file could not be deleted.");
-    assert_eq!(deleted.panel().unwrap().1, failed);
+    let failed = Picked::Failed("This file could not be deleted.");
+    assert_eq!(deleted.picked().unwrap().1, failed);
     tree.broken.set(None);
     deleted.ask();
     deleted.delete_now(&tree);
     assert_eq!(places(&deleted), ["a.txt"]);
     assert_eq!(tree.kept.borrow().len(), 1);
-    assert_eq!(deleted.panel(), None);
+    assert_eq!(deleted.picked(), None);
 }
 
 #[test]
@@ -1179,7 +1182,7 @@ fn the_deleted_list_is_read_again_and_a_part_at_a_time() {
     tree.keep("new.txt");
     assert!(deleted.refresh(&tree));
     assert_eq!(deleted.rows()[0].path, "new.txt");
-    assert_eq!(deleted.panel().unwrap().1, Panel::About);
+    assert_eq!(deleted.picked().unwrap().1, Picked::Quiet);
 
     tree.broken.set(Some("the host could not do this"));
     assert!(deleted.refresh(&tree));
@@ -1277,7 +1280,7 @@ fn stands(tree: &Tree, screen: &mut Screen, direction: TransferDirection, state:
     screen.told(tree);
 }
 
-/// The panel's words of a transfer, and whether they are drawn as a problem.
+/// The words of a transfer, and whether they are drawn as a problem.
 fn said(screen: &Screen) -> Option<(String, bool)> {
     let line = screen.line()?;
     let words = format!("{} {}", line.says, line.more);
@@ -1304,10 +1307,9 @@ fn says(choices: &[choices::Choice]) -> Vec<&'static str> {
     choices.iter().map(|c| c.says).collect()
 }
 
-/// The buttons about what is selected.
+/// What the menu of what is selected offers.
 fn offered(screen: &Screen) -> Vec<&'static str> {
-    let (_, strip) = screen.window.strip().unwrap();
-    says(&choices::listed(strip, screen.exports(), screen.outside()))
+    says(&screen.offers())
 }
 
 #[test]
@@ -1315,7 +1317,7 @@ fn with_no_transfer_nothing_is_said_and_both_are_offered() {
     let (tree, mut screen) = notes();
     assert_eq!(said(&screen), None);
     assert!(screen.imports());
-    assert_eq!(offered(&screen), ["Export", "Open externally…", "Delete"]);
+    assert_eq!(offered(&screen), OPENS);
 
     screen.go(&tree, &Go::Folder(String::new()));
     assert!(screen.imports(), "at the top too");
@@ -1346,7 +1348,6 @@ fn a_click_asks_at_once_for_the_open_folder_or_the_selected_file() {
 fn a_folder_is_not_exported() {
     let (tree, mut screen) = notes();
     click(&tree, &mut screen, Does::AskFolder);
-    assert_eq!(offered(&screen), ["Delete", "Cancel"]);
     tree.broken.set(Some("the host could not do this"));
     screen.window.delete(&tree);
     assert_eq!(offered(&screen), ["Delete"], "of a folder that stayed");
@@ -1355,12 +1356,12 @@ fn a_folder_is_not_exported() {
 }
 
 #[test]
-fn while_the_dialog_is_open_the_panel_is_as_it_was() {
+fn while_the_dialog_is_open_nothing_is_said() {
     let (tree, mut screen) = notes();
     click(&tree, &mut screen, Does::Import);
     stands(&tree, &mut screen, BringingIn, TransferState::Choosing);
     assert_eq!(said(&screen), None);
-    assert_eq!(offered(&screen), ["Export", "Open externally…", "Delete"]);
+    assert_eq!(offered(&screen), OPENS);
     // One dialog is open already.
     click(&tree, &mut screen, Does::Import);
     click(&tree, &mut screen, Does::Export);
@@ -1424,7 +1425,7 @@ fn an_ask_that_is_not_taken_says_so_in_files_words() {
 }
 
 #[test]
-fn while_files_are_copied_the_panel_says_how_many_and_offers_no_other() {
+fn while_files_are_copied_it_is_said_how_many_and_no_other_is_offered() {
     for (way, files, words) in [
         (BringingIn, 12, "Importing 12 files…"),
         (BringingIn, 1, "Importing 1 file…"),
@@ -1705,6 +1706,12 @@ fn a_result_leaves_the_question_beneath_it_as_it_was() {
 
 /// Kotton says that something changed, and answers that the files stand so.
 fn stand_outside(tree: &Tree, screen: &mut Screen, files: &[(&str, OutsideState, Option<&str>)]) {
+    stand_outside_quietly(tree, files);
+    screen.told_outside(tree);
+}
+
+/// The files come to stand so, and Kotton has yet to say it.
+fn stand_outside_quietly(tree: &Tree, files: &[(&str, OutsideState, Option<&str>)]) {
     let standing = |(path, state, trouble): &(&str, OutsideState, Option<&str>)| Standing {
         at: at(path),
         state: *state,
@@ -1714,7 +1721,6 @@ fn stand_outside(tree: &Tree, screen: &mut Screen, files: &[(&str, OutsideState,
         trouble: trouble.map(str::to_owned),
     };
     *tree.outside.borrow_mut() = files.iter().map(standing).collect();
-    screen.told_outside(tree);
 }
 
 fn at(path: &str) -> At {
@@ -1733,43 +1739,41 @@ fn told(screen: &Screen) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// What the row of a file says of how it stands outside.
-fn mark(screen: &Screen, path: &str) -> &'static str {
-    screen.stands_outside(path).map_or("", words::row_outside)
-}
-
-/// What the panel says under the selected file of how it stands outside.
-fn note(screen: &Screen) -> &'static str {
-    let (file, _) = screen.window.strip().unwrap();
-    screen.stands_outside(&file.path).map_or("", words::outside)
+/// The lines at the bottom of the window, `*` after each that offers Done editing.
+fn lines(screen: &Screen) -> Vec<String> {
+    let foot = screen.foot();
+    let line = |(line, done): &(words::Line, bool)| {
+        let words = format!("{} {}", line.says, line.more);
+        format!("{}{}", words.trim(), if *done { " *" } else { "" })
+    };
+    foot.lines.iter().map(line).collect()
 }
 
 const A: &str = "Notes/a.txt";
-const OPENS: [&str; 3] = ["Export", "Open externally…", "Delete"];
-const DONE: [&str; 3] = ["Export", "Done editing", "Delete"];
+const OPENS: [&str; 3] = ["Open externally…", "Export…", "Delete"];
+const DONE: [&str; 3] = ["Done editing", "Export…", "Delete"];
 
 #[test]
-fn each_state_has_its_mark_its_button_and_its_words() {
-    let open = "Saves come back here until you’re done.";
-    let held = "A program is still using this file’s copy. Close it there and Kotton removes it.";
-    for (state, marked, buttons, words) in [
+fn each_state_has_its_menu_and_its_line() {
+    let held = "a.txt A program is still using this file’s copy. \
+                Close it there and Kotton removes it.";
+    for (state, menu, said) in [
+        (OutsideState::Asking, &["Export…", "Delete"][..], &[][..]),
+        (OutsideState::NotOpened, &OPENS, &[]),
         (
-            OutsideState::Asking,
-            "Waiting for your answer",
-            &["Export", "Delete"][..],
-            "",
+            OutsideState::Open,
+            &DONE,
+            &["a.txt is open externally *"][..],
         ),
-        (OutsideState::NotOpened, "", &OPENS, ""),
-        (OutsideState::Open, "Open externally", &DONE, open),
-        (OutsideState::Closed, "", &OPENS, ""),
-        (OutsideState::NotRemoved, "", &OPENS, held),
+        (OutsideState::Closed, &OPENS, &[]),
+        (OutsideState::NotRemoved, &OPENS, &[held]),
     ] {
         let (tree, mut screen) = notes();
         stand_outside(&tree, &mut screen, &[(A, state, None)]);
-        assert_eq!(mark(&screen, A), marked, "{state:?}");
-        assert_eq!(mark(&screen, "a.txt"), "", "another of that name");
-        assert_eq!(offered(&screen), buttons, "{state:?}");
-        assert_eq!(note(&screen), words, "{state:?}");
+        assert_eq!(screen.stands_outside(A), Some(state));
+        assert_eq!(screen.stands_outside("a.txt"), None, "another of that name");
+        assert_eq!(offered(&screen), menu, "{state:?}");
+        assert_eq!(lines(&screen), said, "{state:?}");
         assert!(told(&screen).is_empty(), "{state:?}");
     }
 }
@@ -1780,7 +1784,7 @@ fn a_click_asks_to_open_the_selected_file_and_then_says_done() {
     click(&tree, &mut screen, Does::CloseOutside);
     assert!(tree.outside_asks.borrow().is_empty(), "nothing is open");
     click(&tree, &mut screen, Does::OpenOutside);
-    assert!(mark(&screen, A).is_empty() && told(&screen).is_empty());
+    assert!(screen.stands_outside(A).is_none() && told(&screen).is_empty());
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
     click(&tree, &mut screen, Does::OpenOutside);
     click(&tree, &mut screen, Does::CloseOutside);
@@ -1794,13 +1798,10 @@ fn a_click_asks_to_open_the_selected_file_and_then_says_done() {
 fn a_folder_a_question_and_trash_offer_nothing_outside() {
     let (tree, mut screen) = notes();
     click(&tree, &mut screen, Does::Ask);
-    assert_eq!(offered(&screen), ["Delete", "Cancel"]);
     click(&tree, &mut screen, Does::OpenOutside);
     click(&tree, &mut screen, Does::AskFolder);
-    assert_eq!(screen.outside(), None);
     click(&tree, &mut screen, Does::OpenOutside);
     screen.go(&tree, &Go::Deleted);
-    assert_eq!(screen.outside(), None);
     click(&tree, &mut screen, Does::OpenOutside);
     assert!(tree.outside_asks.borrow().is_empty());
 }
@@ -1847,7 +1848,11 @@ fn a_save_that_did_not_come_back_is_said() {
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
     stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, Some(why))]);
     assert_eq!(told(&screen), [("a.txt", why)]);
-    assert!(!mark(&screen, A).is_empty(), "it is still open");
+    assert_eq!(
+        lines(&screen),
+        [format!("a.txt {why} *")],
+        "it is still open"
+    );
 }
 
 #[test]
@@ -1890,7 +1895,7 @@ fn an_ask_to_open_or_close_that_is_refused_says_why_in_files_words() {
         }
         tree.unasked.set(Some(answer));
         click(&tree, &mut screen, does);
-        assert_eq!(told(&screen), [("", why)]);
+        assert_eq!(told(&screen), [("a.txt", why)]);
         screen.press(&tree, A);
         assert!(told(&screen).is_empty(), "until the next click");
     }
@@ -1973,7 +1978,7 @@ fn a_file_open_when_files_starts_is_marked() {
         trouble: None,
     });
     screen.look(&tree, true);
-    assert_eq!(mark(&screen, "a.txt"), "Open externally");
+    assert_eq!(screen.stands_outside("a.txt"), Some(OutsideState::Open));
 }
 
 #[test]
@@ -2017,42 +2022,475 @@ fn an_edit_kept_under_another_name_is_said_once() {
     );
 }
 
+/// The menu of a row, and the labels that a line sets apart from what is above them.
+fn menu(screen: &mut Screen, row: &str) -> (Vec<&'static str>, Vec<&'static str>) {
+    screen.menu(row, 100.0);
+    assert_eq!(screen.menu_of(row), Some(100.0));
+    let items = screen.offers();
+    let apart: Vec<_> = items.iter().filter(|item| item.apart).copied().collect();
+    (says(&items), says(&apart))
+}
+
 #[test]
-fn a_file_asked_about_or_open_outside_is_not_deleted() {
+fn each_row_has_the_menu_of_what_it_is() {
+    let (tree, mut screen) = notes();
+    let delete = vec!["Delete"];
+    assert_eq!(menu(&mut screen, A), (OPENS.to_vec(), delete.clone()));
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    assert_eq!(menu(&mut screen, A), (DONE.to_vec(), delete.clone()));
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Asking, None)]);
+    let asking = vec!["Export…", "Delete"];
+    assert_eq!(menu(&mut screen, A), (asking, delete.clone()));
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    assert_eq!(menu(&mut screen, A), (delete.clone(), vec![]));
+
+    screen.go(&tree, &Go::Folder(String::new()));
+    assert_eq!(menu(&mut screen, "Notes"), (delete.clone(), vec![]));
+    tree.keep(A);
+    screen.go(&tree, &Go::Deleted);
+    let trash = vec!["Put back", "Delete"];
+    assert_eq!(menu(&mut screen, "id0"), (trash, delete));
+}
+
+#[test]
+fn a_menu_selects_its_file_and_one_is_up_at_a_time() {
+    let tree = tree(&["a.txt", "b.txt", "Notes/"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    let chosen = |screen: &Screen| {
+        let chosen = screen.window.chosen();
+        chosen.map(|(entry, _)| entry.path.clone())
+    };
+    menu(&mut screen, "a.txt");
+    menu(&mut screen, "b.txt");
+    assert_eq!(screen.menu_of("a.txt"), None);
+    assert_eq!(chosen(&screen).as_deref(), Some("b.txt"));
+
+    // A click elsewhere and Escape take it away and do no more.
+    screen.close();
+    assert_eq!(screen.up(), None);
+    assert_eq!(chosen(&screen).as_deref(), Some("b.txt"));
+    menu(&mut screen, "Notes");
+    assert!(screen.escape());
+    assert_eq!((screen.up(), chosen(&screen)), (None, None));
+    assert_eq!(screen.window.folder(), "", "a folder is not opened by it");
+    assert!(!screen.escape(), "there is nothing to take away");
+
+    // A row that leaves takes its menu with it, and one that was never there has none.
+    menu(&mut screen, "a.txt");
+    tree.paths.borrow_mut().retain(|p| p != "a.txt");
+    screen.look(&tree, false);
+    assert_eq!(screen.up(), None);
+    screen.menu("a.txt", 0.0);
+    assert_eq!(screen.up(), None);
+}
+
+#[test]
+fn an_item_of_a_menu_acts_on_its_row_and_takes_the_menu_away() {
+    let tree = tree(&["a.txt", "Notes/", "Notes/b.txt", "Notes/c.txt"]);
+    let mut screen = Screen::default();
     let start = Instant::now();
     let later = || start + Duration::from_secs(1);
-    for (state, why) in [
-        (
-            OutsideState::Asking,
-            "Answer Kotton’s question first, then delete it.",
-        ),
-        (
-            OutsideState::Open,
-            "Choose Done editing first, then delete it.",
-        ),
+    screen.go(&tree, &Go::Folder(String::new()));
+    menu(&mut screen, "a.txt");
+    click(&tree, &mut screen, Does::Export);
+    assert_eq!(*tree.transfers.borrow(), ["out [\"a.txt\"]"]);
+    assert_eq!(screen.up(), None);
+
+    menu(&mut screen, "Notes");
+    screen.act(&tree, Does::Ask, || start);
+    let question = screen.question().unwrap();
+    assert_eq!(question.asks, "Delete “Notes”?");
+    assert_eq!(question.says, "Its files stay in Trash for 30 days.");
+    assert!(screen.escape() && !asked(&screen), "Escape says no");
+    screen.act(&tree, Does::Delete, later);
+    assert!(tree.kept.borrow().is_empty());
+
+    menu(&mut screen, "Notes");
+    screen.act(&tree, Does::Ask, || start);
+    screen.act(&tree, Does::Delete, later);
+    assert_eq!(names(&screen.window), ["a.txt"]);
+    assert_eq!(screen.window.folder(), "");
+    assert_eq!(tree.kept.borrow().len(), 2);
+
+    screen.go(&tree, &Go::Deleted);
+    menu(&mut screen, "id0");
+    screen.act(&tree, Does::Ask, || start);
+    let question = screen.question().unwrap();
+    assert!(question.asks.ends_with(" now?"));
+    assert_eq!(question.says, "This can’t be undone.");
+    assert!(screen.escape() && !asked(&screen));
+    menu(&mut screen, "id0");
+    click(&tree, &mut screen, Does::PutBack);
+    assert_eq!(tree.kept.borrow().len(), 1);
+}
+
+#[test]
+fn a_menu_that_does_not_fit_under_its_row_goes_over_it() {
+    // The kit does not lend these, so the sum is held to what the kit's sheet says.
+    let look = look::css();
+    for length in [
+        "row-height:44px",
+        "hair:1px",
+        "gap-small:4px",
+        "gap:8px",
+        "gap-wide:12px",
     ] {
-        let (tree, mut screen) = notes();
-        stand_outside(&tree, &mut screen, &[(A, state, None)]);
-        screen.act(&tree, Does::Ask, || start);
-        assert!(!asked(&screen), "{state:?}");
-        assert_eq!(told(&screen), [("", why)]);
-        screen.act(&tree, Does::Delete, later);
-        assert!(tree.kept.borrow().is_empty(), "{state:?}");
+        assert!(look.contains(&format!("--{length};")), "{length}");
+    }
+    // Three items and a line are 115 tall, and end 8 above the end of a window at the least.
+    assert_eq!(
+        tokens::menu_top(300.4, 3, 1, 0),
+        "top:calc(40px + clamp(-151px, (100vh - 463px) * 9999, 0px))"
+    );
+    // Above one strip, and above two.
+    assert!(style::css().contains("--strip-height:40px;"));
+    for (strips, end) in [(1, "100vh - 503px"), (2, "100vh - 543px")] {
+        assert!(tokens::menu_top(300.4, 3, 1, strips).contains(end));
+    }
+    let (tree, mut screen) = notes();
+    let strips = |screen: &Screen| screen.foot().strips();
+    assert_eq!(strips(&screen), 0);
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    assert_eq!(strips(&screen), 1);
+    let both = [A, B].map(|path| (path, OutsideState::Open, None));
+    stand_outside(&tree, &mut screen, &both);
+    assert_eq!(strips(&screen), 1, "the count of them");
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    assert_eq!(strips(&screen), 2);
+}
 
-        // A question asked before the file was opened is taken away, and nothing is deleted.
-        let (tree, mut screen) = notes();
-        screen.act(&tree, Does::Ask, || start);
-        stand_outside(&tree, &mut screen, &[(A, state, None)]);
-        screen.act(&tree, Does::Delete, later);
-        assert!(!asked(&screen), "{state:?}");
-        assert_eq!(told(&screen), [("", why)]);
-        assert!(tree.kept.borrow().is_empty(), "{state:?}");
+const B: &str = "Notes/b.txt";
 
-        // Once it is closed it is deleted as any file is.
+#[test]
+fn one_file_open_is_named_and_two_are_counted_and_listed() {
+    let (tree, mut screen) = notes();
+    assert_eq!(screen.foot(), Default::default(), "nothing is there");
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    assert_eq!(lines(&screen), ["a.txt is open externally *"]);
+    // Wherever the person is.
+    screen.go(&tree, &Go::Deleted);
+    assert_eq!(lines(&screen), ["a.txt is open externally *"]);
+    screen.done(&tree, A);
+    assert_eq!(*tree.outside_asks.borrow(), ["done Notes/a.txt"]);
+
+    let both = [(B, OutsideState::Open, None), (A, OutsideState::Open, None)];
+    stand_outside(&tree, &mut screen, &both);
+    let foot = screen.foot();
+    assert!(foot.lines.is_empty());
+    assert_eq!(foot.open, [A, B]);
+    assert_eq!(
+        words::open_count(foot.open.len()),
+        "2 files open externally"
+    );
+    screen.show_open();
+    assert_eq!(screen.up(), Some(&Up::Open));
+    assert!(screen.escape());
+    screen.show_open();
+    screen.done(&tree, B);
+    assert_eq!(
+        tree.outside_asks.borrow().last().unwrap(),
+        "done Notes/b.txt"
+    );
+    assert_eq!(screen.up(), None);
+
+    // With one left there is no list.
+    screen.show_open();
+    let one = [(B, OutsideState::Closed, None), both[1]];
+    stand_outside(&tree, &mut screen, &one);
+    assert_eq!(screen.up(), None);
+    assert!(screen.foot().open.is_empty());
+}
+
+#[test]
+fn what_is_said_of_the_open_file_stands_in_place_of_its_line() {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    tree.outside.borrow_mut()[0].kept_before = true;
+    screen.told_outside(&tree);
+    let saved = "a.txt Saved. The earlier version is in Trash. *";
+    assert_eq!(lines(&screen), [saved]);
+    screen.press(&tree, A);
+    assert_eq!(lines(&screen), ["a.txt is open externally *"]);
+
+    // What is said of anything else is beside it.
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(2));
+    assert_eq!(
+        lines(&screen),
+        ["Importing 2 files…", "a.txt is open externally *"]
+    );
+}
+
+#[test]
+fn why_a_file_is_still_there_is_said_until_another_is_selected() {
+    let (tree, mut screen) = notes();
+    let start = Instant::now();
+    screen.act(&tree, Does::Ask, || start);
+    tree.broken.set(Some("the host could not do this"));
+    screen.act(&tree, Does::Delete, || start + Duration::from_secs(1));
+    let why = "a.txt This file could not be deleted.";
+    assert_eq!(lines(&screen), [why]);
+    tree.broken.set(None);
+    screen.look(&tree, false);
+    assert_eq!(lines(&screen), [why]);
+    screen.press(&tree, A);
+    assert!(lines(&screen).is_empty());
+
+    tree.paths.borrow_mut().retain(|p| p != A);
+    screen.look(&tree, false);
+    assert_eq!(lines(&screen), ["a.txt This file is no longer here."]);
+}
+
+/// Ask whether to delete what is selected, or the open folder, and say yes in time.
+fn say_yes(tree: &Tree, screen: &mut Screen, asks: Does) {
+    let start = Instant::now();
+    screen.act(tree, asks, || start);
+    screen.act(tree, Does::Delete, || start + Duration::from_secs(1));
+}
+
+#[test]
+fn deleting_an_open_file_ends_it_first() {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    click(&tree, &mut screen, Does::Ask);
+    let says = "It’s open externally. Later saves won’t come back.";
+    assert_eq!(screen.question().unwrap().says, says);
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert!(!asked(&screen));
+    assert_eq!(*tree.outside_asks.borrow(), ["done Notes/a.txt"]);
+    // Its last save is on its way back, whatever the person does meanwhile.
+    screen.go(&tree, &Go::Folder(String::new()));
+    screen.look(&tree, false);
+    screen.told_outside(&tree);
+    assert!(tree.kept.borrow().is_empty());
+
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
+    assert_eq!(tree.kept.borrow().len(), 1);
+    assert_eq!(tree.outside_asks.borrow().len(), 1, "asked once");
+    assert!(lines(&screen).is_empty(), "the question has said it");
+    screen.told_outside(&tree);
+    assert_eq!(tree.kept.borrow().len(), 1);
+}
+
+#[test]
+fn the_row_of_an_open_file_leaves_once_it_is_deleted() {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert_eq!(names(&screen.window), ["a.txt"]);
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
+    assert_eq!(screen.window.body(), Body::Empty);
+    assert_eq!(screen.window.chosen(), None);
+}
+
+#[test]
+fn deleting_a_folder_ends_each_open_file_in_it_first() {
+    let tree = tree(&[
+        "Notes/",
+        "Notes/a.txt",
+        "Notes/In/",
+        "Notes/In/b.txt",
+        "Notes.txt",
+    ]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    let (inner, other) = ("Notes/In/b.txt", "Notes.txt");
+    let stand = |screen: &mut Screen, first, second| {
+        let all = [
+            (A, first, None),
+            (inner, second, None),
+            (other, OutsideState::Open, None),
+        ];
+        stand_outside(&tree, screen, &all);
+    };
+    stand(&mut screen, OutsideState::Open, OutsideState::Open);
+    menu(&mut screen, "Notes");
+    let start = Instant::now();
+    screen.act(&tree, Does::Ask, || start);
+    let says = "A file in it is open externally. Later saves won’t come back.";
+    assert_eq!(screen.question().unwrap().says, says);
+    screen.act(&tree, Does::Delete, || start + Duration::from_secs(1));
+    let asked = ["done Notes/a.txt", "done Notes/In/b.txt"];
+    assert_eq!(*tree.outside_asks.borrow(), asked, "not the one beside it");
+
+    stand(&mut screen, OutsideState::Closed, OutsideState::Open);
+    assert!(tree.kept.borrow().is_empty(), "one is still open");
+    stand(&mut screen, OutsideState::Closed, OutsideState::Closed);
+    assert_eq!(tree.kept.borrow().len(), 2);
+    assert_eq!(names(&screen.window), ["Notes.txt"]);
+    assert_eq!(*tree.outside_asks.borrow(), asked);
+}
+
+const NOT_ENDED: &str = "Kotton could not finish with this file, so nothing was deleted.";
+
+/// The file is ended so that it can be deleted, and comes to stand so.
+fn ends_as(before: Option<&str>, after: &[(OutsideState, Option<&str>, Option<&str>)]) {
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, before)]);
+    say_yes(&tree, &mut screen, Does::Ask);
+    screen.look(&tree, false);
+    assert!(screen.told_of_outside().is_empty(), "it waits");
+    let all: Vec<_> = after
+        .iter()
+        .map(|(state, why, _)| (A, *state, *why))
+        .collect();
+    *tree.outside.borrow_mut() = Vec::new();
+    stand_outside_quietly(&tree, &all);
+    for (file, (.., beside)) in tree.outside.borrow_mut().iter_mut().zip(after) {
+        file.beside = beside.map(str::to_owned);
+    }
+    screen.told_outside(&tree);
+    let line = screen.told_of_outside().last().unwrap();
+    assert_eq!(
+        (line.says.as_str(), line.more.as_str()),
+        ("a.txt", NOT_ENDED)
+    );
+    if after.iter().any(|(.., beside)| beside.is_some()) {
+        let kept = "“a.txt” changed here too. Your edit is saved as “a (2).txt”.";
+        assert!(screen.told_of_outside().iter().any(|l| l.says == kept));
+    }
+    assert!(tree.kept.borrow().is_empty());
+
+    // Closed later, it is not deleted for having been asked about.
+    screen.done(&tree, A);
+    stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
+    screen.look(&tree, false);
+    assert!(tree.kept.borrow().is_empty());
+    // The person can say so again.
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert_eq!(tree.kept.borrow().len(), 1);
+}
+
+#[test]
+fn a_file_that_does_not_end_as_it_should_is_not_deleted() {
+    use OutsideState::{Asking, Closed, NotRemoved, Open};
+    let lost = Some("A save could not be brought back.");
+    let held = Some("A program is using the copy.");
+    let beside = Some("a (2).txt");
+    ends_as(None, &[(Open, lost, None)]);
+    ends_as(None, &[(Closed, lost, None)]);
+    ends_as(None, &[(NotRemoved, held, None)]);
+    ends_as(None, &[(NotRemoved, None, None)]);
+    ends_as(None, &[(Closed, None, beside)]);
+    ends_as(None, &[(Open, None, beside)]);
+    ends_as(None, &[(Asking, None, None)]);
+    ends_as(None, &[]);
+    // A save was lost before the person said yes, and nothing says that it came back since.
+    ends_as(lost, &[(Closed, lost, None)]);
+    ends_as(lost, &[(Open, held, None)]);
+}
+
+#[test]
+fn a_file_whose_end_is_refused_is_not_deleted() {
+    for answer in ["the host could not do this", "not open outside"] {
+        let (tree, mut screen) = notes();
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Open, None)]);
+        tree.unasked.set(Some(answer));
+        say_yes(&tree, &mut screen, Does::Ask);
+        assert!(!asked(&screen));
+        assert_eq!(lines(&screen), [format!("a.txt {NOT_ENDED} *")]);
         stand_outside(&tree, &mut screen, &[(A, OutsideState::Closed, None)]);
-        screen.act(&tree, Does::Ask, || start);
-        assert!(asked(&screen));
-        screen.act(&tree, Does::Delete, later);
-        assert_eq!(tree.kept.borrow().len(), 1);
+        assert!(tree.kept.borrow().is_empty());
+    }
+}
+
+#[test]
+fn a_folder_with_one_file_that_does_not_end_is_not_deleted() {
+    use OutsideState::{Closed, Open};
+    let tree = tree(&["Notes/", A, B]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder("Notes".to_owned()));
+    stand_outside(&tree, &mut screen, &[(A, Open, None), (B, Open, None)]);
+    say_yes(&tree, &mut screen, Does::AskFolder);
+    assert_eq!(tree.outside_asks.borrow().len(), 2);
+    stand_outside(&tree, &mut screen, &[(A, Closed, None), (B, Open, None)]);
+    let lost = Some("A save could not be brought back.");
+    stand_outside(&tree, &mut screen, &[(A, Closed, None), (B, Closed, lost)]);
+    let why = "Kotton could not finish with a file in this folder, so nothing was deleted.";
+    assert_eq!(told(&screen).last(), Some(&("Notes", why)));
+    stand_outside(&tree, &mut screen, &[(A, Closed, None), (B, Closed, None)]);
+    assert!(tree.kept.borrow().is_empty());
+}
+
+#[test]
+fn a_folder_in_which_a_file_was_opened_since_is_not_deleted() {
+    use OutsideState::{Closed, Open};
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, Open, None)]);
+    say_yes(&tree, &mut screen, Does::AskFolder);
+    stand_outside(&tree, &mut screen, &[(A, Closed, None), (B, Open, None)]);
+    assert!(tree.kept.borrow().is_empty());
+    assert_eq!(told(&screen).len(), 1);
+}
+
+#[test]
+fn one_delete_waits_at_a_time() {
+    use OutsideState::{Closed, Open};
+    let (tree, mut screen) = notes();
+    stand_outside(&tree, &mut screen, &[(A, Open, None)]);
+    say_yes(&tree, &mut screen, Does::Ask);
+    screen.act(&tree, Does::AskFolder, Instant::now);
+    assert!(!asked(&screen));
+    assert_eq!(told(&screen), [("Notes", "Finish the first delete.")]);
+    stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
+    assert_eq!(tree.kept.borrow().len(), 1);
+    click(&tree, &mut screen, Does::AskFolder);
+    assert!(asked(&screen), "it is over");
+}
+
+#[test]
+fn a_question_about_a_folder_closes_when_its_row_goes() {
+    let tree = tree(&["Notes/", "a.txt"]);
+    let mut screen = Screen::default();
+    screen.go(&tree, &Go::Folder(String::new()));
+    menu(&mut screen, "Notes");
+    click(&tree, &mut screen, Does::Ask);
+    assert!(asked(&screen));
+    tree.paths.borrow_mut().retain(|p| p != "Notes/");
+    assert!(screen.look(&tree, false));
+    assert!(!asked(&screen));
+    assert_eq!(screen.window.chosen(), None);
+}
+
+#[test]
+fn a_long_name_keeps_its_ending() {
+    let long = "letter to the landlord about the kitchen window.docx";
+    let halves = words::halves(long).unwrap();
+    assert_eq!(
+        halves,
+        ("letter to the landlord about the kitchen w", "indow.docx")
+    );
+    assert_eq!(words::halves("Letter to Zoe.docx"), None);
+    assert_eq!(words::halves(""), None);
+    // The limit is of characters, not bytes.
+    let (start, ending) = words::halves("写真写真写真写真写真写真写真写真写真写真.jpg").unwrap();
+    assert_eq!((start.chars().count(), ending), (14, "写真写真写真.jpg"));
+}
+
+#[test]
+fn while_kotton_asks_about_a_file_it_is_not_deleted_and_nor_is_its_folder() {
+    let why = "Answer Kotton’s question first.";
+    for asks in [Does::Ask, Does::AskFolder] {
+        let (tree, mut screen) = notes();
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Asking, None)]);
+        screen.act(&tree, asks, Instant::now);
+        assert!(!asked(&screen), "{asks:?}");
+        assert_eq!(told(&screen), [("a.txt", why)]);
+        say_yes(&tree, &mut screen, asks);
+        assert!(tree.kept.borrow().is_empty(), "{asks:?}");
+
+        // Kotton begins to ask while the question is up.
+        let (tree, mut screen) = notes();
+        let start = Instant::now();
+        screen.act(&tree, asks, || start);
+        stand_outside(&tree, &mut screen, &[(A, OutsideState::Asking, None)]);
+        screen.act(&tree, Does::Delete, || start + Duration::from_secs(1));
+        assert!(!asked(&screen), "{asks:?}");
+        assert_eq!(told(&screen), [("a.txt", why)]);
+        assert!(tree.kept.borrow().is_empty());
+        assert!(
+            tree.outside_asks.borrow().is_empty(),
+            "nothing is withdrawn"
+        );
     }
 }

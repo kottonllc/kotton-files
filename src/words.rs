@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
-use kotton_sdk::fs::{LeftOut, LeftOutReason, OutsideState, TransferDirection, TransferOutcome};
+use kotton_sdk::fs::{LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
 
 use crate::deleted::Kept;
 
@@ -38,28 +38,21 @@ pub fn short_place(place: &str) -> String {
 }
 
 /// What is asked before a file or a folder is deleted, and what comes of it. What is kept of a
-/// folder is the files that were in it.
-pub fn delete(name: &str, is_dir: bool) -> (String, &'static str) {
-    if is_dir {
-        (
-            format!("Delete “{name}” and everything in it?"),
-            "Its files stay in Trash for 30 days.",
-        )
-    } else {
-        (
-            format!("Delete “{name}”?"),
-            "It stays in Trash for 30 days.",
-        )
-    }
+/// folder is the files that were in it. `open` is whether it, or a file in it, is open in another
+/// program.
+pub fn delete(name: &str, is_dir: bool, open: bool) -> (String, &'static str) {
+    let says = match (is_dir, open) {
+        (false, false) => "It stays in Trash for 30 days.",
+        (true, false) => "Its files stay in Trash for 30 days.",
+        (false, true) => "It’s open externally. Later saves won’t come back.",
+        (true, true) => "A file in it is open externally. Later saves won’t come back.",
+    };
+    (format!("Delete “{name}”?"), says)
 }
 
 /// What is asked before a deleted file is deleted for good.
 pub fn delete_now(name: &str) -> (String, &'static str) {
-    (
-        format!("Delete “{name}” for good?"),
-        "This can’t be undone. Your other devices remove it when they next sync. Any host keeps its \
-         sealed copy for now.",
-    )
+    (format!("Delete “{name}” now?"), "This can’t be undone.")
 }
 
 /// What is asked where a deleted file cannot go back. What is there now can be under its name, or
@@ -101,17 +94,6 @@ pub fn left(expires: u64, now: u64) -> String {
         1 => "1 day left".to_owned(),
         days => format!("{days} days left"),
     }
-}
-
-/// Everything about a deleted file that its row says, for a window with no room for it all.
-pub fn about_deleted(file: &Kept, now: u64) -> String {
-    format!(
-        "{} · {} · Deleted {} · {}",
-        file.place(),
-        size(file.size),
-        deleted(file.deleted, now).to_lowercase(),
-        left(file.expires, now)
-    )
 }
 
 /// A size in decimal units, as other systems print beside a file: `820 bytes`, `2.3 MB`.
@@ -218,31 +200,52 @@ pub fn not_put_back(answer: &str) -> &'static str {
     }
 }
 
-/// What the panel says of a transfer, or of a file opened in another program.
+/// One line at the bottom of the window: of a transfer, or of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    /// The name of the file it is about, or how a transfer went.
     pub says: String,
     /// What follows that, or none.
     pub more: String,
     /// Whether `more` is drawn as why something was not done.
     pub problem: bool,
+    /// Where the file it is about is, if it is about one.
+    pub of: Option<String>,
 }
 
-/// What the row of a file says of how it stands in another program.
-pub fn row_outside(state: OutsideState) -> &'static str {
-    match state {
-        OutsideState::Asking => "Waiting for your answer",
-        OutsideState::Open => "Open externally",
-        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+impl Line {
+    /// The same line, about the file at a path.
+    pub fn of(self, path: &str) -> Line {
+        Line {
+            of: Some(path.to_owned()),
+            ..self
+        }
     }
 }
 
-/// Why a file is not deleted while it is open in another program, or about to be.
-pub fn not_deleted_yet(state: OutsideState) -> &'static str {
-    match state {
-        OutsideState::Asking => "Answer Kotton’s question first, then delete it.",
-        OutsideState::Open => "Choose Done editing first, then delete it.",
-        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+/// What the row of a file says while the person is being asked whether to open it.
+pub const ASKING: &str = "Waiting for your answer";
+/// What the mark of a file that is open in another program is called.
+pub const OPEN: &str = "Open externally";
+/// What follows the name of such a file at the bottom of the window.
+pub const IS_OPEN: &str = "is open externally";
+
+/// What stands there instead where several are.
+pub fn open_count(n: usize) -> String {
+    format!("{n} files open externally")
+}
+
+/// Why nothing is deleted while the person is being asked about a file.
+pub const ANSWER_FIRST: &str = "Answer Kotton’s question first.";
+/// Why nothing more is deleted while a delete waits for a file to end in another program.
+pub const FIRST_DELETE: &str = "Finish the first delete.";
+
+/// Why nothing is deleted where a file did not end as it should in another program.
+pub fn not_ended(is_dir: bool) -> &'static str {
+    if is_dir {
+        "Kotton could not finish with a file in this folder, so nothing was deleted."
+    } else {
+        "Kotton could not finish with this file, so nothing was deleted."
     }
 }
 
@@ -276,6 +279,7 @@ pub fn news(says: &str, more: String) -> Line {
         says: says.to_owned(),
         more,
         problem: false,
+        of: None,
     }
 }
 
@@ -293,16 +297,20 @@ pub fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
 
-/// What the panel says under a file, of how it stands in another program.
-pub fn outside(state: OutsideState) -> &'static str {
-    match state {
-        OutsideState::Open => "Saves come back here until you’re done.",
-        OutsideState::NotRemoved => {
-            "A program is still using this file’s copy. Close it there and Kotton removes it."
-        }
-        OutsideState::Asking | OutsideState::NotOpened | OutsideState::Closed => "",
-    }
+/// How many characters of a name's end a row keeps where the name does not fit.
+const ENDING: usize = 10;
+
+/// A name in two, for a row that has no room for it: a start that can be cut, and the ending that
+/// is kept. A name not much longer than that ending is not cut in two.
+pub fn halves(name: &str) -> Option<(&str, &str)> {
+    let all = name.chars().count();
+    let (at, _) = name.char_indices().nth(all.checked_sub(ENDING)?)?;
+    (all >= 2 * ENDING).then(|| name.split_at(at))
 }
+
+/// What is said of a selected file whose copy a program held after it was done with.
+pub const HELD: &str =
+    "A program is still using this file’s copy. Close it there and Kotton removes it.";
 
 /// The most files a transfer names as left out.
 pub const LEFT_OUT_NAMED: usize = 64;
@@ -321,11 +329,7 @@ pub fn copying(way: TransferDirection, n: u32) -> Line {
         TransferDirection::BringingIn => "Importing",
         TransferDirection::SavingOut => "Exporting",
     };
-    Line {
-        says: format!("{doing} {}…", files(n)),
-        more: String::new(),
-        problem: false,
-    }
+    news(&format!("{doing} {}…", files(n)), String::new())
 }
 
 /// How a transfer ended. Of one where the person picked nothing there is nothing to say.
@@ -390,6 +394,7 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
         says,
         more: more.join(" "),
         problem: end.left_out_count > 0,
+        of: None,
     })
 }
 
@@ -399,6 +404,7 @@ pub fn trouble(says: &str, more: String) -> Line {
         says: says.to_owned(),
         more,
         problem: true,
+        of: None,
     }
 }
 
@@ -480,7 +486,7 @@ pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
     }
 }
 
-/// What the panel says where none was.
+/// What is said where none was.
 pub fn unasked(answer: &str, way: TransferDirection) -> Line {
     trouble("", not_asked(answer, way).to_owned())
 }

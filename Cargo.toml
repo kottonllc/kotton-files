@@ -14,6 +14,9 @@ crate-type = ["cdylib"]
 [dependencies]
 kotton-sdk = { git = "https://github.com/kottonllc/kotton-sdk", rev = "41de17c81b4a80160cc5cda067f5574379cab34b", features = ["dioxus"] }
 
+[dev-dependencies]
+serde_json = "1"
+
 [lints.rust]
 unsafe_code = "deny"
 

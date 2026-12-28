@@ -41,6 +41,14 @@ impl Guest for App {
     }
 
     fn on_input(surface: &Surface, event: InputEvent) {
+        // The kit gives no listener a key.
+        if matches!(&event, InputEvent::Key(key) if key.pressed && key.code == "Escape") {
+            let mut changed = false;
+            mutate(|screen| changed = screen.escape());
+            if changed {
+                rerender();
+            }
+        }
         let looks = looks_again(&event);
         let listed = state(|screen| screen.listings());
         route_input(surface, event);

@@ -3,7 +3,7 @@
 
 use kotton_sdk::fs::OutsideState;
 
-use crate::window::Store;
+use crate::window::{Entry, Store};
 use crate::words::{self, Line};
 
 /// A directory Files was given. It has one, the person's whole tree.
@@ -35,12 +35,33 @@ pub struct Standing {
     pub trouble: Option<String>,
 }
 
+/// What the person said yes to deleting, once the files that were open in it have ended.
+#[derive(Debug)]
+struct Pending {
+    what: Entry,
+    /// Those files, as each stood when the person said so.
+    files: Vec<Standing>,
+}
+
+/// Whether what the person said yes to is deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It is: nothing in it is open.
+    All,
+    /// Not yet: Kotton was asked to end what is open in it.
+    NotYet,
+    /// It is not, and why is told.
+    No,
+}
+
 #[derive(Debug, Default)]
 pub struct Outside {
     files: Vec<Standing>,
     /// The file asked for last. The ask leaves with the answer to the click, so until Kotton says
     /// that something changed, what it answers of this file is how an ask before stood.
     asked: Option<At>,
+    /// The one delete that waits for files to end.
+    pending: Option<Pending>,
     /// What the person is told, until their next click.
     told: Vec<Line>,
 }
@@ -51,8 +72,7 @@ impl Outside {
         match store.open_outside(&at) {
             Ok(()) => self.asked = Some(at),
             Err(answer) => {
-                let why = words::not_opened(&answer).to_owned();
-                self.told.push(words::trouble("", why));
+                self.tell(&at.path, words::not_opened(&answer));
             }
         }
     }
@@ -60,9 +80,92 @@ impl Outside {
     /// Say that the person is done with a file.
     pub fn close(&mut self, store: &impl Store, at: &At) {
         if let Err(answer) = store.close_outside(at) {
-            let why = words::not_closed(&answer).to_owned();
-            self.told.push(words::trouble("", why));
+            self.tell(&at.path, words::not_closed(&answer));
         }
+    }
+
+    /// Tell why something was not done with a file.
+    pub fn tell(&mut self, path: &str, why: &str) {
+        let line = words::trouble(words::last(path), why.to_owned());
+        self.told.push(line.of(path));
+    }
+
+    /// The files that stand so in what is to be deleted.
+    fn within<'a>(
+        &'a self,
+        what: &'a Entry,
+        state: OutsideState,
+    ) -> impl Iterator<Item = &'a Standing> {
+        let files = self.files.iter();
+        files.filter(move |file| file.state == state && what.holds(&file.at.path))
+    }
+
+    /// Whether what is to be deleted is open in another program, or holds a file that is.
+    pub fn is_open(&self, what: &Entry) -> bool {
+        self.within(what, OutsideState::Open).next().is_some()
+    }
+
+    /// Whether it cannot be deleted now: another delete waits, or the person is being asked about it
+    /// or about a file in it. If so, that is told.
+    pub fn is_held(&mut self, what: &Entry) -> bool {
+        let asking = self.within(what, OutsideState::Asking).next();
+        let (path, why) = match asking.map(|file| file.at.path.clone()) {
+            _ if self.pending.is_some() => (what.path.clone(), words::FIRST_DELETE),
+            Some(path) => (path, words::ANSWER_FIRST),
+            None => return false,
+        };
+        self.tell(&path, why);
+        true
+    }
+
+    /// End what is open in something the person said yes to deleting, as Done editing does.
+    pub fn end(&mut self, store: &impl Store, what: &Entry) -> Ended {
+        if self.is_held(what) {
+            return Ended::No;
+        }
+        let files: Vec<Standing> = self.within(what, OutsideState::Open).cloned().collect();
+        if files.is_empty() {
+            return Ended::All;
+        }
+        if files.iter().any(|f| store.close_outside(&f.at).is_err()) {
+            self.tell(&what.path, words::not_ended(what.is_dir));
+            return Ended::No;
+        }
+        let what = what.clone();
+        self.pending = Some(Pending { what, files });
+        Ended::NotYet
+    }
+
+    /// The delete that waited, once it waits no more, and whether to make it: only where every file
+    /// is seen to be closed, with no trouble and no edit kept under another name. Where one is
+    /// anything else but open as it was, nothing is deleted, then or later, and that is told.
+    pub fn ended(&mut self) -> Option<(Entry, bool)> {
+        let Pending { what, files } = self.pending.as_ref()?;
+        let mut waits = false;
+        let mut is_clean = self.within(what, OutsideState::Asking).next().is_none();
+        for before in files {
+            let now = self.files.iter().find(|file| file.at == before.at);
+            match now {
+                Some(now) if now.beside.is_some() => is_clean = false,
+                Some(now) if now.state == OutsideState::Closed => is_clean &= now.trouble.is_none(),
+                Some(now) if now.state == OutsideState::Open => {
+                    waits = true;
+                    is_clean &= now.trouble.is_none() || now.trouble == before.trouble;
+                }
+                _ => is_clean = false,
+            }
+        }
+        // One opened since is not among those the person was told of.
+        let is_asked = |file: &Standing| files.iter().any(|before| before.at == file.at);
+        is_clean &= self.within(what, OutsideState::Open).all(is_asked);
+        if waits && is_clean {
+            return None;
+        }
+        let what = self.pending.take()?.what;
+        if !is_clean {
+            self.tell(&what.path, words::not_ended(what.is_dir));
+        }
+        Some((what, is_clean))
     }
 
     /// Kotton said that something changed, so what it answers now is of the last ask too.
@@ -87,20 +190,26 @@ impl Outside {
             }
             let was_open = before.is_some_and(|before| before.state == OutsideState::Open);
             let over = matches!(file.state, OutsideState::Closed | OutsideState::NotRemoved);
-            if was_open && over {
+            // Of one that is being deleted the question has said so.
+            let pending = self.pending.iter().flat_map(|pending| &pending.files);
+            let is_ending = pending.into_iter().any(|ending| ending.at == file.at);
+            if was_open && over && !is_ending {
                 news.push(words::DONE);
             }
             if !news.is_empty() {
-                self.told.push(words::news(name, news.join(" ")));
+                let line = words::news(name, news.join(" "));
+                self.told.push(line.of(&file.at.path));
             }
             if let Some(beside) = &file.beside {
                 if before.is_none_or(|before| before.beside != file.beside) {
-                    self.told.push(words::beside(name, words::last(beside)));
+                    let line = words::beside(name, words::last(beside));
+                    self.told.push(line.of(&file.at.path));
                 }
             }
             if let Some(why) = &file.trouble {
                 if before.is_none_or(|before| before.trouble != file.trouble) {
-                    self.told.push(words::trouble(name, why.clone()));
+                    self.told
+                        .push(words::trouble(name, why.clone()).of(&file.at.path));
                 }
             }
         }
@@ -123,13 +232,14 @@ impl Outside {
         Some(file.state)
     }
 
-    /// Whether a file stays where it is for now, since it is open in another program or the person
-    /// is being asked about it. If so, that is said.
-    pub fn keeps(&mut self, at: &At) -> bool {
-        let why = self.state(at).map_or("", words::not_deleted_yet);
-        if !why.is_empty() {
-            self.told.push(words::trouble("", why.to_owned()));
-        }
-        !why.is_empty()
+    /// Where each file that is open is, by its name.
+    pub fn open_now(&self) -> Vec<&At> {
+        let open = self.files.iter();
+        let mut open: Vec<&At> = open
+            .filter(|file| file.state == OutsideState::Open)
+            .map(|file| &file.at)
+            .collect();
+        open.sort_by_key(|at| (words::last(&at.path).to_lowercase(), &at.path));
+        open
     }
 }

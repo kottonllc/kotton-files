@@ -67,15 +67,22 @@ impl Entry {
             .rsplit_once('/')
             .map_or(&self.path, |(_, name)| name)
     }
+
+    /// Whether a path is this one, or beneath this folder.
+    pub fn holds(&self, path: &str) -> bool {
+        match path.strip_prefix(&self.path) {
+            Some(rest) => rest.is_empty() || self.is_dir && rest.starts_with('/'),
+            None => false,
+        }
+    }
 }
 
-/// What the panel under the list says of the selected file, or of the open folder once it was
-/// asked whether to delete it.
+/// How it is with the selected file, or with the folder whose menu or question is up.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Strip {
-    /// Its name and size, and `Delete`.
+pub enum Chosen {
+    /// Nothing is asked or said of it.
     #[default]
-    About,
+    Quiet,
     /// Whether to delete it.
     Asking,
     /// Why it could not be deleted.
@@ -126,9 +133,9 @@ pub struct Window {
     stale: bool,
     /// How many times the store was asked to list.
     listings: u64,
-    /// The selected file, or the open folder while the panel is about that.
+    /// The selected file, or the folder whose menu or question is up.
     chosen: Option<Rc<Entry>>,
-    strip: Strip,
+    stands: Chosen,
 }
 
 impl Window {
@@ -248,6 +255,18 @@ impl Window {
             .map_or(0, |at| at + 1)
             .max(self.drawn)
             .max(STEP);
+        // The open folder has no row here, and its question stands.
+        let is_gone = |folder: &Entry| {
+            let is_row = folder.is_dir && folder.path != self.folder;
+            is_row
+                && !self
+                    .entries
+                    .iter()
+                    .any(|e| e.is_dir && e.path == folder.path)
+        };
+        if self.chosen.as_deref().is_some_and(is_gone) {
+            self.keep();
+        }
         if let Some(chosen) = self.chosen.as_mut().filter(|chosen| !chosen.is_dir) {
             match self
                 .entries
@@ -256,11 +275,11 @@ impl Window {
             {
                 Some(entry) => {
                     *chosen = entry.clone();
-                    if self.strip == Strip::Gone {
-                        self.strip = Strip::About;
+                    if self.stands == Chosen::Gone {
+                        self.stands = Chosen::Quiet;
                     }
                 }
-                None => self.strip = Strip::Gone,
+                None => self.stands = Chosen::Gone,
             }
         }
         true
@@ -270,18 +289,22 @@ impl Window {
     pub fn press(&mut self, store: &impl Store, path: &str) {
         match self.entries.iter().find(|e| e.path == path) {
             Some(entry) if entry.is_dir => self.open(store, path),
-            Some(entry) => {
-                self.chosen = Some(entry.clone());
-                self.strip = Strip::About;
-            }
-            None => {}
+            _ => self.pick(path),
         }
     }
 
-    /// Ask whether to delete the selected file.
+    /// Select a file, or take a folder up for its menu.
+    pub fn pick(&mut self, path: &str) {
+        if let Some(entry) = self.entries.iter().find(|e| e.path == path) {
+            self.chosen = Some(entry.clone());
+            self.stands = Chosen::Quiet;
+        }
+    }
+
+    /// Ask whether to delete the selected file, or the folder whose menu is up.
     pub fn ask(&mut self) {
-        if self.strip != Strip::Gone {
-            self.strip = Strip::Asking;
+        if self.stands != Chosen::Gone {
+            self.stands = Chosen::Asking;
         }
     }
 
@@ -296,48 +319,56 @@ impl Window {
             size: 0,
             modified: None,
         }));
-        self.strip = Strip::Asking;
+        self.stands = Chosen::Asking;
     }
 
     /// Answer that with no.
     pub fn keep(&mut self) {
-        self.strip = Strip::About;
+        self.stands = Chosen::Quiet;
         self.chosen = self.chosen.take().filter(|chosen| !chosen.is_dir);
     }
 
     /// Answer it with yes. Nothing is deleted that was not asked about.
     pub fn delete(&mut self, store: &impl Store) {
-        if self.strip != Strip::Asking {
+        if self.stands != Chosen::Asking {
             return;
         }
         let Some(file) = self.chosen.clone() else {
             return;
         };
-        if file.is_dir {
-            match store.delete_folder(&file.path) {
-                Err(answer) if !words::gone(&answer) => {
-                    self.strip = Strip::Kept(words::not_deleted(&answer, true));
-                }
-                // It is no longer there, so what is shown is the folder it was in.
-                _ => {
-                    let above = file.path.rsplit_once('/').map_or("", |(above, _)| above);
-                    self.open(store, above);
-                }
-            }
-            return;
+        if let Err(why) = self.remove(store, &file) {
+            self.stands = Chosen::Kept(why);
         }
-        match store.delete(&file.path) {
-            Ok(()) => {
-                self.entries.retain(|e| e.path != file.path);
+    }
+
+    /// Delete a file, or a folder and everything in it, or say why it is still there. Where the
+    /// folder on show goes with it, what is shown is the one it was in.
+    pub fn remove(&mut self, store: &impl Store, what: &Entry) -> Result<(), &'static str> {
+        let answer = if what.is_dir {
+            store.delete_folder(&what.path)
+        } else {
+            store.delete(&what.path)
+        };
+        let gone = match answer {
+            Ok(()) => false,
+            Err(answer) if words::gone(&answer) => true,
+            Err(answer) => return Err(words::not_deleted(&answer, what.is_dir)),
+        };
+        if what.is_dir && what.holds(&self.folder) {
+            let above = what.path.rsplit_once('/').map_or("", |(above, _)| above);
+            self.open(store, above);
+            return Ok(());
+        }
+        self.entries.retain(|e| e.path != what.path);
+        if self.chosen.as_ref().is_some_and(|c| c.path == what.path) {
+            if gone && !what.is_dir {
+                self.stands = Chosen::Gone;
+            } else {
                 self.chosen = None;
-                self.strip = Strip::About;
+                self.stands = Chosen::Quiet;
             }
-            Err(answer) if words::gone(&answer) => {
-                self.entries.retain(|e| e.path != file.path);
-                self.strip = Strip::Gone;
-            }
-            Err(answer) => self.strip = Strip::Kept(words::not_deleted(&answer, false)),
         }
+        Ok(())
     }
 
     pub fn folder(&self) -> &str {
@@ -379,8 +410,8 @@ impl Window {
         }
     }
 
-    /// What the panel is about, and what it says. With nothing selected there is no panel.
-    pub fn strip(&self) -> Option<(&Entry, Strip)> {
-        Some((self.chosen.as_deref()?, self.strip))
+    /// What is selected, and how it is with it.
+    pub fn chosen(&self) -> Option<(&Entry, Chosen)> {
+        Some((self.chosen.as_deref()?, self.stands))
     }
 }

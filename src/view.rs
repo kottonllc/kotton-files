@@ -4,14 +4,16 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
 
-use crate::choices::{self, Choice, Does};
-use crate::deleted::{Kept, Panel};
-use crate::screen::{Go, Screen};
+use crate::choices::{Choice, Does};
+use crate::deleted::Kept;
+use crate::screen::{Foot, Go, Question, Screen, Up};
 use crate::store::{now, Tree};
-use crate::window::{Body, End, Entry, Strip};
+use crate::tokens;
+use crate::window::{Body, End, Entry};
 use crate::words::{self, Line};
 
 kotton_sdk::app_state!(Screen);
@@ -29,8 +31,19 @@ pub fn Files() -> Element {
             } else {
                 Folder {}
             }
+            if state(|s| s.up().is_some()) {
+                // Over all but the menu, so that a click elsewhere takes it away and does no more.
+                div { class: "behind", onclick: close, oncontextmenu: close }
+            }
+            if let Some(question) = state(|s| s.question()) {
+                Ask { question }
+            }
         }
     }
+}
+
+fn close(_: Event<MouseData>) {
+    update(|s| s.close());
 }
 
 #[component]
@@ -93,8 +106,7 @@ fn Folder() -> Element {
                     }
                 },
             }
-            Copying {}
-            Chosen {}
+            Bottom {}
         }
     }
 }
@@ -149,14 +161,14 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
 fn Rows() -> Element {
     let now = now();
     let (rows, end) = state(|s| (s.window.rows().to_vec(), s.window.end()));
-    let chosen = state(|s| s.window.strip().map(|(e, _)| e.path.clone()));
+    let chosen = state(|s| s.window.chosen().map(|(e, _)| e.path.clone()));
     rsx! {
         div { class: "list", role: "list",
             for entry in rows {
                 Row {
                     key: "{entry.path}",
                     chosen: chosen.as_ref() == Some(&entry.path),
-                    outside: state(|s| s.stands_outside(&entry.path)).map_or("", words::row_outside),
+                    outside: state(|s| s.stands_outside(&entry.path)),
                     when: entry.modified.map(|at| words::when(at, now)).unwrap_or_default(),
                     entry: entry.clone(),
                 }
@@ -194,7 +206,12 @@ fn more(_: Event<MouseData>) {
 }
 
 #[component]
-fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: &'static str) -> Element {
+fn Row(
+    entry: Rc<Entry>,
+    when: String,
+    chosen: bool,
+    #[props(!optional)] outside: Option<OutsideState>,
+) -> Element {
     let name = entry.name().to_owned();
     // A folder's own size is not that of what is in it, so it has none here.
     let size = if entry.is_dir {
@@ -207,145 +224,238 @@ fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: &'static str) -> E
     } else {
         Shape::File
     };
-    let path = entry.path.clone();
+    let class = match (chosen, entry.is_dir) {
+        (true, false) => "row chosen",
+        (true, true) => "row held",
+        (false, _) => "row",
+    };
+    let (path, id) = (entry.path.clone(), entry.path.clone());
     rsx! {
         div {
-            class: if chosen { "row chosen" } else { "row" },
+            class,
             role: "button",
             tabindex: "0",
+            title: "{name}",
             onclick: move |_| update(|s| s.press(&Tree, &path)),
+            oncontextmenu: move |event| open_menu(&id, &event),
             Icon { shape }
-            div { class: "name", "{name}" }
-            if !outside.is_empty() {
-                div { class: "cell outside", "aria-label": outside,
-                    Icon { shape: Shape::Outside }
-                    div { class: "says", "{outside}" }
-                }
+            Name { name: name.clone() }
+            match outside {
+                Some(OutsideState::Asking) => rsx! {
+                    div { class: "cell outside", "aria-label": words::ASKING,
+                        Icon { shape: Shape::Outside }
+                        div { class: "says", "{words::ASKING}" }
+                    }
+                },
+                Some(OutsideState::Open) => rsx! {
+                    div { class: "mark", role: "img", "aria-label": words::OPEN,
+                        Icon { shape: Shape::Pencil }
+                    }
+                },
+                _ => rsx! {},
             }
             div { class: "cell size", "{size}" }
             div { class: "cell when", "{when}" }
+            Actions { row: entry.path.clone() }
         }
     }
 }
 
-/// What the panel says of a transfer, and of files opened in another program. It is above what is selected, so that a line which comes or
-/// goes moves no button there.
+/// The name of a file or a folder in its row. One with no room is cut in the middle, so that its
+/// ending is in view.
+///
+/// The renderer draws no mark where words are cut, and nothing tells an app what fits. So the name
+/// is there twice, in a box one line tall: the cut one can shrink to nothing, and the whole one
+/// stands beside it where it fits. Where it does not it goes to a second line, out of sight, and
+/// the cut one has the first to itself.
 #[component]
-fn Copying() -> Element {
-    let lines = state(|s| {
-        let lines = s.line().into_iter().chain(s.told_of_outside());
-        lines.cloned().collect::<Vec<_>>()
-    });
+fn Name(name: String) -> Element {
     rsx! {
-        for (i , line) in lines.into_iter().enumerate() {
-            Said { key: "{i}", line }
+        div { class: "name",
+            if let Some((start, ending)) = words::halves(&name) {
+                div { class: "cut-name", "aria-hidden": "true",
+                    div { class: "start", "{start}" }
+                    div { "…{ending}" }
+                }
+            }
+            div { class: "whole", "{name}" }
+        }
+    }
+}
+
+fn open_menu(row: &str, event: &Event<MouseData>) {
+    let y = event.client_coordinates().y;
+    update(|s| s.menu(row, y));
+}
+
+/// The three dots at the end of a row, and under them its menu while that is up.
+#[component]
+fn Actions(row: String) -> Element {
+    let up = state(|s| s.menu_of(&row).map(|y| (y, s.offers())));
+    let class = if up.is_some() { "dots open" } else { "dots" };
+    rsx! {
+        div {
+            class,
+            role: "button",
+            tabindex: "0",
+            "aria-label": "Actions",
+            "aria-haspopup": "menu",
+            // The click is the dots' and not the row's.
+            onclick: move |event| {
+                event.stop_propagation();
+                open_menu(&row, &event);
+            },
+            Icon { shape: Shape::Dots }
+        }
+        if let Some((y, items)) = up {
+            Menu { y, items }
         }
     }
 }
 
 #[component]
-fn Said(line: Line) -> Element {
+fn Menu(y: f64, items: Vec<Choice>) -> Element {
+    let lines = items.iter().filter(|item| item.apart).count() as u32;
+    let strips = state(|s| s.foot().strips());
+    let top = tokens::menu_top(y, items.len() as u32, lines, strips);
+    rsx! {
+        div {
+            class: "menu",
+            role: "menu",
+            style: top,
+            onclick: move |event| event.stop_propagation(),
+            for Choice { says , class , does , apart } in items {
+                if apart {
+                    div { class: "apart", role: "separator" }
+                }
+                div {
+                    key: "{says}",
+                    class: "item {class}",
+                    role: "menuitem",
+                    onclick: move |_| act(does),
+                    div { "{says}" }
+                }
+            }
+        }
+    }
+}
+
+/// What is said at the bottom of the window. With nothing to say there is nothing there.
+#[component]
+fn Bottom() -> Element {
+    let Foot { lines, open } = state(|s| s.foot());
+    rsx! {
+        for (i , (line , done)) in lines.into_iter().enumerate() {
+            Said { key: "{i}", line, done }
+        }
+        if !open.is_empty() {
+            OpenFiles { files: open }
+        }
+    }
+}
+
+#[component]
+fn Said(line: Line, done: bool) -> Element {
     let Line {
         says,
         more,
         problem,
+        of,
     } = line;
-    rsx! {
-        div { class: "panel transfer", role: if problem { "alert" } else { "status" },
-            div { class: "about",
-                if !says.is_empty() {
-                    div { class: "title", "{says}" }
-                }
-                if !more.is_empty() {
-                    div { class: if problem { "problem" } else { "detail" }, "{more}" }
-                }
-            }
-        }
-    }
-}
-
-/// The panel about the selected file, or the question about the open folder.
-#[component]
-fn Chosen() -> Element {
-    let Some((entry, strip)) = state(|s| s.window.strip().map(|(e, strip)| (e.clone(), strip)))
-    else {
-        return rsx! {};
+    let is_name = of.as_deref().map(words::last) == Some(says.as_str());
+    let is_open = is_name && more == words::IS_OPEN;
+    let class = match (is_open, problem) {
+        (true, _) => "what",
+        (false, true) => "long problem",
+        (false, false) => "long",
     };
-    // Keyed by the file, so that a long name scrolled down leaves the next one at its start.
     rsx! {
-        for entry in [entry] {
-            About { key: "{entry.path}", entry: entry.clone(), strip }
-        }
-    }
-}
-
-#[component]
-fn About(entry: Entry, strip: Strip) -> Element {
-    let name = entry.name().to_owned();
-    let size = if entry.is_dir {
-        String::new()
-    } else {
-        words::size(entry.size)
-    };
-    let choices = state(|s| choices::listed(strip, s.exports(), s.outside()));
-    let outside = state(|s| s.stands_outside(&entry.path));
-    match strip {
-        Strip::Asking => rsx! {
-            Question { asks: words::delete(&name, entry.is_dir), choices }
-        },
-        Strip::Gone => rsx! {
-            Told { name, detail: "", problem: words::GONE, choices }
-        },
-        Strip::About | Strip::Kept(_) => rsx! {
-            Told {
-                name,
-                detail: size,
-                problem: if let Strip::Kept(why) = strip { why } else { "" },
-                note: outside.map_or("", words::outside),
-                choices,
+        div { class: "strip", role: if problem { "alert" } else { "status" },
+            if !says.is_empty() {
+                div { class: if is_name { "file" } else { "long says" }, "{says}" }
             }
-        },
-    }
-}
-
-/// What is selected, or why nothing was done with it, and what can be.
-#[component]
-fn Told(
-    name: String,
-    detail: String,
-    problem: &'static str,
-    #[props(default)] note: &'static str,
-    choices: Vec<Choice>,
-) -> Element {
-    rsx! {
-        div { class: "panel",
-            div { class: "about",
-                div { class: "title", "{name}" }
-                if problem.is_empty() {
-                    div { class: "detail", "{detail}" }
-                } else {
-                    div { class: "problem", role: "alert", "{problem}" }
+            if !more.is_empty() {
+                div { class, "{more}" }
+            }
+            if done {
+                if let Some(path) = of {
+                    div { "·" }
+                    DoneEditing { path }
                 }
             }
-            Choices { choices }
-            if !note.is_empty() {
-                div { class: "detail note", "{note}" }
+        }
+    }
+}
+
+#[component]
+fn DoneEditing(path: String) -> Element {
+    rsx! {
+        div {
+            class: "act",
+            role: "button",
+            tabindex: "0",
+            onclick: move |_| update(|s| s.done(&Tree, &path)),
+            div { "Done editing" }
+        }
+    }
+}
+
+/// How many files are open in another program, and each of them once that is chosen.
+#[component]
+fn OpenFiles(files: Vec<String>) -> Element {
+    let is_up = state(|s| s.up() == Some(&Up::Open));
+    let count = words::open_count(files.len());
+    rsx! {
+        div { class: "strip", role: "status",
+            div {
+                class: if is_up { "act count open" } else { "act count" },
+                role: "button",
+                tabindex: "0",
+                "aria-expanded": if is_up { "true" } else { "false" },
+                onclick: move |_| update(|s| s.show_open()),
+                div { "{count}" }
+                Icon { shape: Shape::Up }
+            }
+            if is_up {
+                div { class: "files", role: "group", "aria-label": words::OPEN,
+                    for path in files {
+                        div { key: "{path}", class: "item", title: "{path}",
+                            Icon { shape: Shape::File }
+                            Name { name: words::last(&path) }
+                            DoneEditing { path: path.clone() }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/// A question, what comes of saying yes, and the answers.
+/// A question in the middle of the window, over all of it, what comes of saying yes, and the
+/// answers. A click outside it says no.
 #[component]
-fn Question(asks: (String, &'static str), choices: Vec<Choice>) -> Element {
-    let (question, detail) = asks;
+fn Ask(question: Question) -> Element {
+    let Question {
+        asks,
+        says,
+        answers,
+    } = question;
     rsx! {
-        div { class: "panel", role: "alertdialog", "aria-label": "{question}",
-            div { class: "about",
-                div { class: "title", "{question}" }
-                div { class: "detail", "{detail}" }
+        div { class: "scrim", onclick: move |_| act(Does::Cancel),
+            div {
+                class: "ask",
+                role: "alertdialog",
+                "aria-modal": "true",
+                "aria-label": "{asks}",
+                onclick: move |event| event.stop_propagation(),
+                div { class: "title", "{asks}" }
+                div { class: "detail", "{says}" }
+                div { class: "choices",
+                    for Choice { says , class , does , .. } in answers {
+                        Button { key: "{says}", says, class, onclick: move |_| act(does) }
+                    }
+                }
             }
-            Choices { choices }
         }
     }
 }
@@ -372,8 +482,7 @@ fn Deleted() -> Element {
                     DeletedRows {}
                 },
             }
-            Copying {}
-            DeletedChosen {}
+            Bottom {}
         }
     }
 }
@@ -383,7 +492,7 @@ fn DeletedRows() -> Element {
     let now = now();
     let Some((rows, end, chosen)) = state(|s| {
         let deleted = s.deleted.as_ref()?;
-        let chosen = deleted.panel().map(|(file, _)| file.id.clone());
+        let chosen = deleted.picked().map(|(file, _)| file.id.clone());
         Some((deleted.rows().to_vec(), deleted.end(), chosen))
     }) else {
         return rsx! {};
@@ -406,7 +515,7 @@ fn DeletedRows() -> Element {
 
 #[component]
 fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Element {
-    let id = file.id.clone();
+    let (id, row) = (file.id.clone(), file.id.clone());
     let (name, place) = (file.name(), words::short_place(file.place()));
     let size = words::size(file.size);
     rsx! {
@@ -414,71 +523,22 @@ fn DeletedRow(file: Rc<Kept>, ago: String, left: String, chosen: bool) -> Elemen
             class: if chosen { "row chosen" } else { "row" },
             role: "button",
             tabindex: "0",
+            title: "{name}",
             onclick: move |_| update(|s| s.press(&Tree, &id)),
+            oncontextmenu: move |event| open_menu(&row, &event),
             Icon { shape: Shape::File }
-            div { class: "name", "{name}" }
-            div { class: "cell place", "{place}" }
+            Name { name }
+            div { class: "cell place", title: "{file.place()}", "{place}" }
             div { class: "cell size", "{size}" }
             div { class: "cell ago", "{ago}" }
             div { class: "cell left", "{left}" }
+            Actions { row: file.id.clone() }
         }
-    }
-}
-
-/// The panel about the selected deleted file.
-#[component]
-fn DeletedChosen() -> Element {
-    let Some((file, panel)) = state(|s| {
-        let (file, panel) = s.deleted.as_ref()?.panel()?;
-        Some((file.clone(), panel))
-    }) else {
-        return rsx! {};
-    };
-    rsx! {
-        for file in [file] {
-            DeletedAbout { key: "{file.id}", file: file.clone(), panel }
-        }
-    }
-}
-
-#[component]
-fn DeletedAbout(file: Rc<Kept>, panel: Panel) -> Element {
-    let name = file.name().to_owned();
-    let choices = choices::deleted(panel);
-    match panel {
-        Panel::Asking => rsx! {
-            Question { asks: words::delete_now(&name), choices }
-        },
-        Panel::Taken => rsx! {
-            Question { asks: words::taken(&file), choices }
-        },
-        Panel::Gone => rsx! {
-            Told { name, detail: "", problem: words::GONE, choices }
-        },
-        Panel::About | Panel::Failed(_) => rsx! {
-            Told {
-                name,
-                detail: words::about_deleted(&file, now()),
-                problem: if let Panel::Failed(why) = panel { why } else { "" },
-                choices,
-            }
-        },
     }
 }
 
 fn act(does: Does) {
     update(|s| s.act(&Tree, does, Instant::now));
-}
-
-#[component]
-fn Choices(choices: Vec<Choice>) -> Element {
-    rsx! {
-        div { class: "choices",
-            for Choice { says , class , does } in choices {
-                Button { key: "{says}", says, class, onclick: move |_| act(does) }
-            }
-        }
-    }
 }
 
 #[component]
@@ -510,8 +570,11 @@ enum Shape {
     Folder,
     File,
     Arrow,
-    /// Open in another program.
+    /// Asked to be opened in another program, and open there.
     Outside,
+    Pencil,
+    Dots,
+    Up,
     // The four of the sidebar.
     Tray,
     Page,
@@ -543,6 +606,9 @@ impl Shape {
                 p.quiet,
                 "2",
             ),
+            Shape::Pencil => ("M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4", "none", p.quiet, "1.8"),
+            Shape::Dots => ("M6 12h.01M12 12h.01M18 12h.01", "none", p.quiet, "2.6"),
+            Shape::Up => ("M6 15l6-6 6 6", "none", p.accent, "2.2"),
             Shape::Tray => line(
                 "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
             ),
@@ -562,10 +628,10 @@ impl Shape {
 // colours when the theme changed. Each is drawn for both themes, and the style sheet shows one.
 #[component]
 fn Icon(shape: Shape) -> Element {
-    let size = if matches!(shape, Shape::Arrow | Shape::Outside) {
-        "arrow"
-    } else {
-        "icon"
+    let size = match shape {
+        Shape::Arrow | Shape::Outside | Shape::Up => "arrow",
+        Shape::Pencil => "mark",
+        _ => "icon",
     };
     rsx! {
         for (on , palette) in [("on-light", LIGHT), ("on-dark", DARK)] {
