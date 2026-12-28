@@ -94,13 +94,6 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// Show the top of the tree as Files starts, and say what is only said then. Once in a run.
-    pub fn start(&mut self, store: &impl Store) {
-        self.go(store, &Go::Folder(String::new()));
-        self.look(store, true);
-        self.outside.hear_cut_short(store);
-    }
-
     pub fn go(&mut self, store: &impl Store, to: &Go) {
         self.put_away();
         self.show(store, to);
@@ -211,6 +204,12 @@ impl Screen {
             says,
             answers,
         })
+    }
+
+    /// Ask whether a file open before Files started was cut short, tell it if so, and say whether
+    /// it was. Once in a run.
+    pub fn hear_cut_short(&mut self, store: &impl Store) -> bool {
+        self.outside.hear_cut_short(store)
     }
 
     /// Say that the person is done with a file, from the bottom of the window.

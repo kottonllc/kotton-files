@@ -14,8 +14,8 @@ use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
 use crate::screen::{Go, Up};
-use crate::store::{Tree, CUT_SHORT, OUTSIDE};
-use crate::view::{mutate, state, Files};
+use crate::store::{Tree, ASKED_AFTER, CUT_SHORT, DRAWS, OUTSIDE};
+use crate::view::{launch, mutate, state, Files};
 use crate::words;
 
 /// Keeps what was drawn on it.
@@ -24,6 +24,7 @@ struct Sheet(RefCell<Vec<Vec<u8>>>);
 
 impl SurfaceSink for Sheet {
     fn commit_patch(&self, patch: &[u8]) {
+        DRAWS.set(DRAWS.get() + 1);
         self.0.borrow_mut().push(patch.to_vec());
     }
     fn ordinal(&self) -> u32 {
@@ -157,13 +158,15 @@ fn a_row_is_marked_while_its_file_is_open_and_while_kotton_asks() {
 }
 
 #[test]
-fn a_file_cut_short_is_drawn_in_a_strip_until_the_next_click() {
+fn a_file_cut_short_is_asked_after_the_first_draw_and_drawn_until_the_next_click() {
     for cut_short in [true, false] {
         CUT_SHORT.set(cut_short);
-        let sheet = window(Go::Folder(String::new()));
-        sheet.drawn();
-        mutate(|s| s.start(&Tree));
-        rerender();
+        DRAWS.set(0);
+        ASKED_AFTER.take();
+        let sheet = Shown(Rc::default());
+        launch(sheet.0.clone());
+        let asks = ASKED_AFTER.take();
+        assert!(matches!(asks[..], [drawn] if drawn > 0), "{asks:?}");
         let drawn = sheet.drawn();
         assert_eq!(drawn.contains(words::CUT_SHORT), cut_short);
         assert_eq!(drawn.contains("strip"), cut_short);

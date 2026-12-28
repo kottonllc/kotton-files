@@ -8,7 +8,7 @@ use kotton_sdk::{fs, look};
 
 use crate::store::Tree;
 use crate::style;
-use crate::view::{mutate, state, Files};
+use crate::view::{launch, mutate, state};
 
 struct App;
 
@@ -29,10 +29,7 @@ impl Guest for App {
     fn on_launch(first: Surface, _args: Vec<(String, String)>) -> Result<(), String> {
         let surface = surface_ref(first);
         commit_css(&*surface, &(look::css() + &style::css()));
-        mutate(|screen| screen.start(&Tree));
-        init_vdom(surface.clone(), Files);
-        kotton_sdk::state::register_rerender(rerender);
-        commit_component(&surface, Files);
+        launch(surface);
         Ok(())
     }
 

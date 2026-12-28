@@ -7,6 +7,8 @@ use std::time::Instant;
 use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
+use kotton_sdk::render::{commit_component, init_vdom, rerender, SurfaceRef};
+use kotton_sdk::state::register_rerender;
 
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
@@ -20,6 +22,23 @@ kotton_sdk::app_state!(Screen);
 
 // Words in a flex box, such as a button, are in an element of their own. Blitz gives words that lie
 // loose in one their colour once, and they would keep it when the theme changed.
+
+/// Draw the window as Files starts, over the top of the tree. What no first draw needs is asked
+/// after it.
+pub fn launch(surface: SurfaceRef) {
+    mutate(|screen| {
+        screen.go(&Tree, &Go::Folder(String::new()));
+        screen.look(&Tree, true);
+    });
+    init_vdom(surface.clone(), Files);
+    register_rerender(rerender);
+    commit_component(&surface, Files);
+    let mut cut_short = false;
+    mutate(|screen| cut_short = screen.hear_cut_short(&Tree));
+    if cut_short {
+        rerender();
+    }
+}
 
 #[component]
 pub fn Files() -> Element {

@@ -2513,7 +2513,9 @@ fn a_file_cut_short_is_said_once_at_the_start() {
         let tree = tree(&["a.txt"]);
         tree.cut_short.set(cut_short);
         let mut screen = Screen::default();
-        screen.start(&tree);
+        screen.go(&tree, &Go::Folder(String::new()));
+        screen.look(&tree, true);
+        assert_eq!(screen.hear_cut_short(&tree), cut_short);
         assert_eq!(lines(&screen), said);
         // Turning to the window leaves the line, and the next click takes it away for good.
         screen.look(&tree, false);
