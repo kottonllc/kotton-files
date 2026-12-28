@@ -70,7 +70,7 @@ fn the_sidebar_is_the_drives_in_the_order_given() {
     assert_eq!(
         rows,
         [
-            row("Household", "Kept by Attic", Go::Drive(THIRD), true),
+            row("Household", "Hosted by Attic", Go::Drive(THIRD), true),
             row(HOME, here, Go::Drive(FIRST), false),
             row(SCRATCH, here, Go::Drive(SECOND), false),
             row(words::DELETED, "", Go::Deleted, false),
@@ -104,17 +104,17 @@ fn two_such_rows_do_not_read_alike() {
 }
 
 #[test]
-fn a_row_says_who_keeps_the_drive_as_told() {
+fn a_drive_a_host_keeps_says_hosted_by() {
     use KeeperKind::{Host, OwnComputer, ThisDevice};
     let tree = tree(&[]);
     let mut screen = started(&tree);
     for (kept_by, keeper, says) in [
         (ThisDevice, Some("Desk PC"), "Only on this computer"),
-        (OwnComputer, Some("Attic"), "Kept by Attic"),
-        (Host, Some("Harbour"), "Kept by Harbour"),
+        (OwnComputer, Some("Attic"), "Hosted by Attic"),
+        (Host, Some("Harbour"), "Hosted by Harbour"),
         (ThisDevice, None, "Only on this computer"),
-        (OwnComputer, None, "Kept by your computer"),
-        (Host, None, "Kept by a host"),
+        (OwnComputer, None, "Hosted by your computer"),
+        (Host, None, "Hosted by someone else’s computer"),
     ] {
         tree.drives.borrow_mut()[0].facts = Some(facts(kept_by, keeper));
         screen.look(&tree, false);
@@ -466,6 +466,112 @@ fn drives_changed_adds_a_row_and_keeps_the_open_drive_open() {
 }
 
 #[test]
+fn a_made_drive_is_a_row_and_the_window_stays() {
+    let tree = two(&["Notes/", A], &[]);
+    let made = tree.drives.borrow_mut().pop().unwrap();
+    let mut screen = started(&tree);
+    screen.press(&tree, "Notes");
+    screen.press(&tree, A);
+    let asked = calls(&tree, || screen.act(&tree, Does::NewDrive, Instant::now));
+    assert_eq!(asked, ["ask_new_drive"], "and nothing is read for it");
+    assert_eq!(
+        names_in(&screen),
+        [HOME, words::DELETED],
+        "none is made yet"
+    );
+    assert!(screen.foot().lines.is_empty() && screen.question().is_none());
+
+    tree.drives.borrow_mut().push(made);
+    assert!(screen.told_drives(&tree));
+    assert_eq!(names_in(&screen), [HOME, SCRATCH, words::DELETED]);
+    let open = (screen.window.dir(), screen.window.folder());
+    assert_eq!(open, (FIRST, "Notes"));
+    assert_eq!(screen.window.chosen().unwrap().0.path, A);
+}
+
+#[test]
+fn drive_settings_is_offered_for_a_drive_this_computer_keeps() {
+    let tree = two(&["Notes/"], &["Notes/"]);
+    let mut screen = started(&tree);
+    assert!(screen.has_settings());
+    // It is asked of the open drive, from any folder of it.
+    screen.go(&tree, &Go::Drive(SECOND));
+    screen.press(&tree, "Notes");
+    assert!(screen.has_settings());
+    let asked = of(&tree, || {
+        screen.act(&tree, Does::DriveSettings, Instant::now)
+    });
+    assert_eq!(asked, [("ask_drive_settings", SECOND)]);
+    assert!(screen.foot().lines.is_empty());
+}
+
+#[test]
+fn a_drive_a_host_keeps_offers_no_settings() {
+    let tree = two(&["a.txt"], &[]);
+    let mut screen = started(&tree);
+    let none = |screen: &mut Screen| {
+        assert!(!screen.has_settings());
+        let act = |s: &mut Screen| s.act(&tree, Does::DriveSettings, Instant::now);
+        assert!(calls(&tree, || act(screen)).is_empty());
+    };
+    for kept_by in [KeeperKind::OwnComputer, KeeperKind::Host] {
+        tree.drives.borrow_mut()[0].facts = Some(facts(kept_by, Some("Attic")));
+        screen.look(&tree, false);
+        none(&mut screen);
+    }
+    // Nor one that Kotton cannot describe, nor Trash, also over a drive that has them.
+    tree.drives.borrow_mut()[0].facts = None;
+    screen.look(&tree, false);
+    none(&mut screen);
+    screen.go(&tree, &Go::Drive(SECOND));
+    assert!(screen.has_settings());
+    screen.go(&tree, &Go::Deleted);
+    none(&mut screen);
+}
+
+#[test]
+fn an_ask_for_a_card_that_is_not_taken_is_said_until_the_next_click() {
+    let tree = two(&["a.txt"], &[]);
+    let mut screen = started(&tree);
+    let (may_not, failed) = (
+        "permission denied: it holds no whole drive",
+        "this call has asked for a drive's card already",
+    );
+    for (does, answer, why) in [
+        (
+            Does::NewDrive,
+            may_not,
+            "Files is not allowed to make a drive.",
+        ),
+        (Does::NewDrive, failed, "No drive could be made."),
+        (
+            Does::DriveSettings,
+            may_not,
+            "Files is not allowed to change this drive.",
+        ),
+        (
+            Does::DriveSettings,
+            failed,
+            "The drive’s settings could not be opened.",
+        ),
+    ] {
+        tree.unasked.set(Some(answer));
+        screen.act(&tree, does, Instant::now);
+        let foot = screen.foot();
+        let [(line, false)] = &foot.lines[..] else {
+            panic!("{foot:?}");
+        };
+        assert_eq!((line.more.as_str(), line.problem), (why, true));
+        screen.press(&tree, "a.txt");
+        assert!(screen.foot().lines.is_empty());
+    }
+    // How a copy goes stays said beside it.
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(2));
+    screen.act(&tree, Does::NewDrive, Instant::now);
+    assert_eq!(screen.foot().lines.len(), 2);
+}
+
+#[test]
 fn a_renamed_drive_stays_open_under_its_new_name() {
     let tree = two(&[], &["Notes/"]);
     let mut screen = started(&tree);
@@ -588,7 +694,7 @@ fn the_window_brought_to_the_front_asks_what_each_drive_is_again() {
         "drives", "transfer", "outside", "outside", "deleted", "list",
     ];
     assert_eq!(made, asked);
-    assert_eq!(says(&screen), "Kept by Attic");
+    assert_eq!(says(&screen), "Hosted by Attic");
 }
 
 #[test]
@@ -603,7 +709,7 @@ fn no_word_drawn_says_vault_storage_or_mailbox() {
         let is_code = |line: &&str| !line.trim_start().starts_with(['/', '#']);
         for line in source.lines().filter(is_code) {
             let line = line.to_lowercase();
-            for word in ["vault", "storage", "mailbox"] {
+            for word in ["vault", "storage", "mailbox", "kept by"] {
                 assert!(!line.contains(word), "{line}");
             }
         }

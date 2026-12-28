@@ -25,6 +25,10 @@ pub enum Does {
     PutBack,
     KeepBoth,
     Cancel,
+    /// Ask Kotton for its own card to make a drive on.
+    NewDrive,
+    /// Ask Kotton for its own card of the open drive.
+    DriveSettings,
 }
 
 impl Does {

@@ -58,6 +58,18 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
         InputEvent::Key(key) if key.pressed && key.code == "Escape" => {
             mutate(|screen| changed = screen.escape());
         }
+        InputEvent::Key(key) if key.pressed && key.code == "Tab" => {
+            mutate(|screen| changed = screen.tab(key.modifiers.shift));
+        }
+        InputEvent::Key(key) if key.pressed && matches!(key.code.as_str(), "Enter" | " ") => {
+            if let Some(does) = state(|s| s.stop()) {
+                mutate(|screen| screen.act(&Tree, does, Instant::now));
+                changed = true;
+            }
+        }
+        InputEvent::Pointer(pointer) if pointer.kind == PointerKind::Press => {
+            mutate(|screen| changed = screen.leave_stop());
+        }
         _ => {}
     }
     if changed {
@@ -116,10 +128,35 @@ fn Sidebar() -> Element {
                     SideRow { key: "{side.to:?}", side: side.clone() }
                 }
             }
+            NewDrive {}
             for side in trash {
                 SideRow { key: "{side.to:?}", side: side.clone() }
             }
         }
+    }
+}
+
+/// What makes a drive, on a card of Kotton's own.
+#[component]
+fn NewDrive() -> Element {
+    let on = on_stop(Does::NewDrive);
+    rsx! {
+        div {
+            class: "side-row new{on}",
+            role: "button",
+            tabindex: "0",
+            onclick: move |_| act(Does::NewDrive),
+            Icon { shape: Shape::Plus }
+            div { "New drive" }
+        }
+    }
+}
+
+/// The class of what the Tab key is on.
+fn on_stop(does: Does) -> &'static str {
+    match state(|s| s.stop()) {
+        Some(stop) if stop == does => " stop",
+        _ => "",
     }
 }
 
@@ -217,6 +254,13 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
             }
             if state(|s| s.deleted.is_none()) {
                 div { class: "choices",
+                    if state(|s| s.has_settings()) {
+                        Button {
+                            says: "Drive settings",
+                            class: on_stop(Does::DriveSettings),
+                            onclick: move |_| act(Does::DriveSettings),
+                        }
+                    }
                     if state(|s| s.imports()) {
                         Button { says: "Import", onclick: move |_| act(Does::Import) }
                     }
@@ -667,9 +711,10 @@ enum Shape {
     Pencil,
     Dots,
     Up,
-    // The three of the sidebar: a drive this device keeps, one kept elsewhere, and Trash.
+    // Those of the sidebar: a drive this device keeps, one kept elsewhere, a new one, and Trash.
     Drive,
     Drives,
+    Plus,
     Bin,
 }
 
@@ -706,6 +751,7 @@ impl Shape {
             Shape::Drives => line(
                 "M8 13H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3M10 10h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z",
             ),
+            Shape::Plus => line("M12 5v14M5 12h14"),
             Shape::Bin => line("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"),
         }
     }

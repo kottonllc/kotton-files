@@ -11,10 +11,16 @@ store: its tests run against a stand-in for one.
   name. A file shows its size and a folder shows none. Each shows when it was changed, except
   where there is no room for it beside a name.
 - A sidebar has a row for each of the person's drives, in the order Kotton gives them, and one for
-  Trash, and marks where the person is. Under a drive's name is who keeps it: `Only on this
-  computer`, or `Kept by` its keeper. A window at most 560 pixels wide has the sidebar along its
-  top, with the names alone. With no drive there is Trash alone, and the window says `No drives
-  yet.`
+  Trash, and marks where the person is. Under a drive's name is where it is: `Only on this
+  computer`, or `Hosted by` the name of the computer that hosts it. A window at most 560 pixels wide
+  has the sidebar along its top, with the names alone. With no drive there are New drive and Trash
+  alone, and the window says `No drives yet.`
+- New drive, under the drives, asks Kotton for its own card to make a drive on, and Drive settings,
+  beside the path in a drive that this computer keeps, for its card of that drive. Files gives
+  Kotton nothing with either and is told nothing of the card. The drive made is a row, and a new
+  name is shown, once Kotton says that the drives changed, and the window stays where it was. An ask
+  that is not taken is said at the bottom of the window. The Tab key goes between the two, and Enter
+  or Space presses the one it is on.
 - A click on a drive opens its top folder, and its name is above the list. Where Kotton cannot say
   what a drive is, its row has the name `Drive`, and its place in the order where there are more of
   those, and nothing is said of it.
@@ -119,9 +125,10 @@ tells an app where the person is.
 - Bring in a folder, or export one, or export more than one file at a time.
 - Show how far a copy is, or stop it. Closing the window ends it: the files already copied stay, and
   the one in flight is not kept.
-- Make, rename or change a drive, or move or copy a file to another.
+- Make, rename or change a drive by itself, or move or copy a file to another.
 - Share or search.
-- Open a menu, or move in one, by the keyboard.
+- Reach anything but New drive and Drive settings by the keyboard. The compositor gives an app's
+  window the keys, and no element in it the focus.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
 - Show the dark theme under a compositor that leaves every window's `prefers-color-scheme` at

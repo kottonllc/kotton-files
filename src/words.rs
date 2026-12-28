@@ -16,13 +16,13 @@ pub const NOTHING_DELETED: &str = "Trash is empty.";
 /// What is said of a file that something else deleted first.
 pub const GONE: &str = "This file is no longer here.";
 
-/// Who keeps a drive, as its row in the sidebar says it.
-pub fn kept_by(drive: &Facts) -> String {
+/// Where a drive is, as its row in the sidebar says it.
+pub fn hosted_by(drive: &Facts) -> String {
     match (drive.kept_by, &drive.keeper) {
         (KeeperKind::ThisDevice, _) => "Only on this computer".to_owned(),
-        (_, Some(keeper)) => format!("Kept by {keeper}"),
-        (KeeperKind::OwnComputer, None) => "Kept by your computer".to_owned(),
-        (KeeperKind::Host, None) => "Kept by a host".to_owned(),
+        (_, Some(keeper)) => format!("Hosted by {keeper}"),
+        (KeeperKind::OwnComputer, None) => "Hosted by your computer".to_owned(),
+        (KeeperKind::Host, None) => "Hosted by someone else’s computer".to_owned(),
     }
 }
 
@@ -520,6 +520,26 @@ pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
 /// What is said where none was.
 pub fn unasked(answer: &str, way: TransferDirection) -> Line {
     trouble("", not_asked(answer, way).to_owned())
+}
+
+/// What is said where Kotton took no ask for a card to make a drive on.
+pub fn no_new_drive(answer: &str) -> Line {
+    let why = if refused(answer) {
+        "Files is not allowed to make a drive."
+    } else {
+        "No drive could be made."
+    };
+    trouble("", why.to_owned())
+}
+
+/// What is said where Kotton took no ask for the card of a drive.
+pub fn no_settings(answer: &str) -> Line {
+    let why = if refused(answer) {
+        "Files is not allowed to change this drive."
+    } else {
+        "The drive’s settings could not be opened."
+    };
+    trouble("", why.to_owned())
 }
 
 /// Why a file or a folder is still there, from what the store answered.

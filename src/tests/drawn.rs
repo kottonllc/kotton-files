@@ -10,7 +10,7 @@ use kotton_sdk::_generated::kotton::app::surface::{
 };
 use kotton_sdk::render::{
     commit_component, dispatch_dom_event, forget_surface, init_vdom, rerender, MutationBatch,
-    SurfaceRef, SurfaceSink, WireMutation,
+    SurfaceRef, SurfaceSink, WireAttrValue, WireMutation, WireTemplateAttr, WireTemplateNode,
 };
 
 use kotton_sdk::fs::OutsideState;
@@ -60,6 +60,115 @@ impl Sheet {
         });
         heard.collect()
     }
+}
+
+/// An element or words of a first draw, where they are in the window.
+#[derive(Default)]
+struct Node {
+    id: u64,
+    /// Its class, or the words.
+    says: String,
+    children: Vec<Node>,
+}
+
+impl Node {
+    fn of(template: &WireTemplateNode) -> Node {
+        match template {
+            WireTemplateNode::El {
+                attrs, children, ..
+            } => {
+                let class = attrs.iter().find_map(|attr| match attr {
+                    WireTemplateAttr::Static { name, value, .. } if name == "class" => Some(value),
+                    _ => None,
+                });
+                Node {
+                    says: class.cloned().unwrap_or_default(),
+                    children: children.iter().map(Node::of).collect(),
+                    ..Node::default()
+                }
+            }
+            WireTemplateNode::Text { s } => Node {
+                says: s.clone(),
+                ..Node::default()
+            },
+            _ => Node::default(),
+        }
+    }
+
+    fn at(&mut self, path: &[u8]) -> &mut Node {
+        path.iter()
+            .fold(self, |node, at| &mut node.children[*at as usize])
+    }
+
+    fn find(&mut self, id: u64) -> Option<&mut Node> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter_mut().find_map(|child| child.find(id))
+    }
+
+    /// Each class and all words, from the top of the window.
+    fn read(&self, into: &mut Vec<String>) {
+        if !self.says.is_empty() {
+            into.push(self.says.clone());
+        }
+        self.children.iter().for_each(|child| child.read(into));
+    }
+}
+
+/// Each class and all words of a window drawn once, in the order they are in it. The patch names
+/// them in the order they were made, which is another.
+fn in_order(sheet: &Sheet) -> Vec<String> {
+    let patches = sheet.0.borrow();
+    let [patch] = &patches[..] else {
+        panic!("{} draws", patches.len());
+    };
+    let batch: MutationBatch = serde_json::from_slice(&patch[1..]).unwrap();
+    let mut stack: Vec<Node> = Vec::new();
+    for mutation in batch.mutations {
+        match mutation {
+            WireMutation::LoadTemplate { tpl, index, id } => {
+                let template = batch.templates.iter().find(|t| t.id == tpl).unwrap();
+                let node = Node::of(&template.roots[index as usize]);
+                stack.push(Node { id, ..node });
+            }
+            WireMutation::CreateTextNode { value: says, id } => stack.push(Node {
+                id,
+                says,
+                ..Node::default()
+            }),
+            WireMutation::CreatePlaceholder { id } => stack.push(Node {
+                id,
+                ..Node::default()
+            }),
+            WireMutation::AssignNodeId { path, id } => {
+                stack.last_mut().unwrap().at(&path).id = id;
+            }
+            WireMutation::ReplacePlaceholder { path, m } => {
+                let nodes = stack.split_off(stack.len() - m as usize);
+                let (at, parent) = path.split_last().unwrap();
+                let parent = stack.last_mut().unwrap().at(parent);
+                let at = *at as usize;
+                parent.children.splice(at..=at, nodes);
+            }
+            WireMutation::SetAttribute {
+                id,
+                name,
+                value: WireAttrValue::Text { v },
+                ..
+            } if name == "class" => {
+                let node = stack.iter_mut().find_map(|node| node.find(id));
+                node.unwrap().says = v;
+            }
+            WireMutation::SetAttribute { .. }
+            | WireMutation::NewEventListener { .. }
+            | WireMutation::AppendChildren { .. } => {}
+            _ => panic!("not of a first draw"),
+        }
+    }
+    let mut read = Vec::new();
+    stack.iter().for_each(|node| node.read(&mut read));
+    read
 }
 
 /// The window on its sheet. The kit's drawing of it cannot outlive its thread, so it ends here.
@@ -333,7 +442,7 @@ fn the_sidebar_is_drawn_with_one_drive_and_with_three() {
         }
         let one = drawn.matches("\"Only on this computer\"").count();
         assert_eq!(one, held.div_ceil(2) as usize);
-        assert_eq!(drawn.contains("Kept by Attic"), held == 3);
+        assert_eq!(drawn.contains("Hosted by Attic"), held == 3);
         assert!(drawn.contains("Trash"));
     }
     HELD.set(1);
@@ -352,6 +461,98 @@ fn the_heading_says_the_drives_name_and_nothing_else() {
         assert_eq!(drawn.matches("Attic").count(), 2);
         for other in ["keeps it", "1 copy", "2 copies", "\"dot\"", "Desk PC"] {
             assert!(!drawn.contains(other), "{other}");
+        }
+    }
+    HELD.set(1);
+}
+
+fn key(code: &str, shift: bool) -> InputEvent {
+    InputEvent::Key(KeyEvent {
+        pressed: true,
+        code: code.to_owned(),
+        character: None,
+        modifiers: ModifierFlags { shift, ..NONE },
+    })
+}
+
+#[test]
+fn new_drive_asks_and_draws_no_card_of_its_own() {
+    let sheet = window(Go::Folder(String::new()));
+    let asks = |id: &u64| after(&sheet, dom("click", *id)).0 == ["ask_new_drive"];
+    let hears = sheet.hearing("click");
+    assert_eq!(hears.iter().filter(|id| asks(id)).count(), 1);
+    mutate(|s| s.go(&Tree, &Go::Folder(String::new())));
+    rerender();
+
+    // Tab is on it first, and only then do Enter and Space press it.
+    for code in ["Enter", " "] {
+        let (read, drawn) = after(&sheet, key(code, false));
+        assert!(read.is_empty() && drawn.is_empty(), "{read:?}");
+    }
+    let (_, drawn) = after(&sheet, key("Tab", false));
+    assert!(drawn.contains("side-row new stop"));
+    for code in ["Enter", " "] {
+        let (read, drawn) = after(&sheet, key(code, false));
+        assert_eq!(read, ["ask_new_drive"], "{code:?}");
+        assert!(!drawn.contains("alertdialog") && !drawn.contains("\"scrim\""));
+        // The sheet's Kotton takes no ask, and that is all there is to say.
+        let says = drawn.contains("No drive could be made.");
+        assert_eq!(says, code == "Enter", "and it is said still");
+    }
+    assert_eq!(after(&sheet, key("a", false)).0, [""; 0]);
+
+    // Then the settings of the drive, and the first again, and back.
+    for (shift, asked) in [
+        (false, "ask_drive_settings"),
+        (false, "ask_new_drive"),
+        (true, "ask_drive_settings"),
+    ] {
+        after(&sheet, key("Tab", shift));
+        assert_eq!(after(&sheet, key("Enter", false)).0, [asked]);
+    }
+    let (_, drawn) = after(&sheet, pointer(PointerKind::Press));
+    assert!(!drawn.is_empty(), "the pointer takes Tab off it");
+    assert!(after(&sheet, key("Enter", false)).0.is_empty());
+
+    // Under a question nothing is pressed.
+    after(&sheet, key("Tab", false));
+    mutate(|s| {
+        s.press(&Tree, "a.txt");
+        s.act(&Tree, Does::Ask, Instant::now);
+    });
+    let (read, drawn) = after(&sheet, key("Enter", false));
+    assert!(read.is_empty() && drawn.is_empty(), "{read:?}");
+}
+
+#[test]
+fn the_new_drive_row_is_under_the_drives_and_above_trash() {
+    for held in [0, 1, 3] {
+        HELD.set(held);
+        for to in [Go::Folder(String::new()), Go::Deleted] {
+            let drawn = in_order(&window(to));
+            let rows = drawn.iter().filter(|says| says.starts_with("side-row"));
+            let rows: Vec<_> = rows.map(|row| row.replace(" chosen", "")).collect();
+            let mut expected = vec!["side-row drive"; held as usize];
+            expected.extend(["side-row new", "side-row last"]);
+            assert_eq!(rows, expected);
+        }
+    }
+    HELD.set(1);
+}
+
+#[test]
+fn drive_settings_is_drawn_left_of_import_and_not_for_a_host_or_trash() {
+    HELD.set(3);
+    for (to, is_drawn) in [
+        (Go::Drive(Dir(1)), true),
+        (Go::Drive(Dir(2)), false),
+        (Go::Deleted, false),
+    ] {
+        let drawn = in_order(&window(to.clone()));
+        let at = |words: &str| drawn.iter().position(|says| says == words);
+        assert_eq!(at("Drive settings").is_some(), is_drawn, "{to:?}");
+        if is_drawn {
+            assert!(at("Drive settings") < at("Import"));
         }
     }
     HELD.set(1);

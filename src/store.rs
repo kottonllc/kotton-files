@@ -161,6 +161,15 @@ impl Store for Tree {
             .inspect_err(|_| eprintln!("files: close-outside: not closed"))
     }
 
+    fn ask_new_drive(&self) -> Result<(), String> {
+        fs::ask_new_drive().inspect_err(|_| eprintln!("files: ask-new-drive: not asked"))
+    }
+
+    fn ask_drive_settings(&self, dir: Dir) -> Result<(), String> {
+        ask(dir, fs::ask_drive_settings)
+            .inspect_err(|_| eprintln!("files: ask-drive-settings: not asked"))
+    }
+
     fn outside(&self, dir: Dir) -> Vec<Standing> {
         let files = with(dir, fs::outside_status).unwrap_or_default();
         let standing = |file: OutsideFile| Standing {
