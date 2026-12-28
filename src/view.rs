@@ -301,14 +301,15 @@ fn Rows() -> Element {
     }
 }
 
-/// What follows the last row.
+/// What follows the last row, of a list or of the `places` in the picker, which Tab reaches.
 #[component]
-fn Rest(end: End) -> Element {
+fn Rest(end: End, #[props(default)] places: bool) -> Element {
+    let on = if places { on_stop(Does::More) } else { "" };
     match end {
         End::All => rsx! {},
         End::More => rsx! {
             div {
-                class: "row more",
+                class: "row more{on}",
                 role: "button",
                 tabindex: "0",
                 onclick: more,
@@ -318,7 +319,7 @@ fn Rest(end: End) -> Element {
         End::Trouble(why) => rsx! {
             div { class: "cut", role: "alert",
                 div { "{why}" }
-                TryAgain {}
+                TryAgain { on }
             }
         },
     }
@@ -632,7 +633,7 @@ fn Pick(places: Places) -> Element {
                             for (i , Side { name , away , to , .. }) in rows.iter().cloned().enumerate() {
                                 PlaceRow { key: "{to:?}", shape: Shape::of(&to, away), name, does: Does::Into(i) }
                             }
-                            Rest { end }
+                            Rest { end, places: true }
                         }
                     }
                 }
@@ -776,9 +777,9 @@ fn Button(
 }
 
 #[component]
-fn TryAgain() -> Element {
+fn TryAgain(#[props(default)] on: &'static str) -> Element {
     rsx! {
-        Button { says: "Try again", class: "primary", onclick: more }
+        Button { says: "Try again", class: "primary{on}", onclick: more }
     }
 }
 

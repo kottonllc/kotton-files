@@ -135,6 +135,19 @@ fn a_file_open_externally_is_not_offered_move_to() {
 }
 
 #[test]
+fn only_a_copy_is_offered_from_a_drive_that_is_only_read() {
+    let (tree, mut screen) = both();
+    tree.drives.borrow_mut()[0].writes = false;
+    screen.look(&tree, false);
+    let offers = ["Open externally…", "Export…", "Copy to…", "Delete"];
+    assert_eq!(menu(&mut screen, A).0, offers);
+    acts(&tree, &mut screen, &[Does::MoveTo]);
+    assert_eq!(screen.places(), None);
+    screen.go(&tree, &Go::Folder(String::new()));
+    assert_eq!(menu(&mut screen, "Notes").0, ["Copy to…", "Delete"]);
+}
+
+#[test]
 fn move_to_lists_every_drive_but_the_rows() {
     let (mut tree, _) = both();
     tree.others.extend([super::tree(&[]), super::tree(&[])]);
@@ -202,11 +215,17 @@ fn a_long_or_unread_folder_in_the_picker_can_be_read_on() {
     acts(&tree, &mut screen, &[Does::CopyTo, Does::Into(0)]);
     let places = screen.places().unwrap();
     assert!(places.rows.is_empty() && matches!(places.end, End::Trouble(_)));
+    // Tab reaches Try again, and Show more once there are rows.
+    let stops = |screen: &Screen| screen.stop() == Some(Does::More);
+    screen.tab(false);
+    assert!(screen.tab(false) && stops(&screen));
     tree.others[0].broken.set(None);
-    screen.more(&tree);
+    acts(&tree, &mut screen, &[Does::More]);
+    assert!(stops(&screen));
     let places = screen.places().unwrap();
     assert_eq!((places.rows.len(), places.end), (STEP, End::More));
-    screen.more(&tree);
+    acts(&tree, &mut screen, &[Does::More]);
+    assert!(!stops(&screen));
     let places = screen.places().unwrap();
     assert_eq!((places.rows.len(), places.end), (STEP + 1, End::All));
 }
@@ -381,9 +400,9 @@ fn a_folder_that_moves_while_it_is_open_shows_the_one_it_was_in() {
 
 #[test]
 fn a_move_that_ended_as_a_copy_says_so() {
-    let changed = "“a.txt” changed while it was being moved, so it is in Home as well.";
+    let copied = "“a.txt” was copied to Scratch. It is still in Home as well.";
     let (says, _) = end_of(A, Does::MoveTo, over("a.txt", false));
-    assert_eq!(says, changed);
+    assert_eq!(says, copied);
 
     // A folder is there under its name also where files of it are not.
     let some = |copied| TransferOutcome {
@@ -425,14 +444,28 @@ fn what_did_not_arrive_says_why_and_that_it_is_where_it_was() {
         (A, NameNotUsable, "“a.txt” has a name Kotton can’t use."),
         // Which file it was is not always named.
         ("Notes", NotReached, "“Notes” could not be copied."),
-        (
-            "Notes",
-            NotWritten,
-            "“Notes” could not be written to Scratch.",
-        ),
     ] {
         let end = end_of(row, Does::MoveTo, ended(0, &[(A, why)]));
         assert_eq!(end, (format!("{says} It is still in Home."), true));
+    }
+    // The file that stopped a folder is named, and the folder itself where it was that.
+    for (at, why, says) in [
+        (
+            A,
+            NotWritten,
+            "“a.txt” could not be written to Scratch. “Notes” is",
+        ),
+        (A, NotReadable, "“a.txt” could not be read. “Notes” is"),
+        (
+            "/Notes",
+            NotWritten,
+            "“Notes” could not be written to Scratch. It is",
+        ),
+        ("/Notes", NotReadable, "“Notes” could not be read. It is"),
+    ] {
+        let left = [(B, NotReached), (at, why)];
+        let end = end_of("Notes", Does::MoveTo, ended(0, &left));
+        assert_eq!(end, (format!("{says} still in Home."), true));
     }
 }
 

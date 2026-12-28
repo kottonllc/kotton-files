@@ -393,22 +393,36 @@ pub fn crossed(sent: &Sent, end: &TransferOutcome) -> Option<Line> {
         from_name, to_name, ..
     } = sent;
     let name = sent.what.name();
-    let is_why = |why| end.left_out.iter().any(|file| file.why == why);
     let still = format!("still in {from_name}.");
     let Some(kept_as) = &end.kept_as else {
-        let why = match end.left_out.as_slice() {
-            _ if is_why(LeftOutReason::NotWritten) => {
-                format!("could not be written to {to_name}")
+        let first = |why| end.left_out.iter().find(|file| file.why == why);
+        let stopper = first(LeftOutReason::NotWritten).or(first(LeftOutReason::NotReadable));
+        if stopper.is_none() && sent.is_stopped {
+            let says = format!("Stopped. “{name}” is {still}");
+            return Some(news(&says, String::new()));
+        }
+        // A file that was not reached says nothing of why.
+        let only = match end.left_out.as_slice() {
+            [file] if end.left_out_count == 1 && file.why != LeftOutReason::NotReached => {
+                Some(file)
             }
-            _ if is_why(LeftOutReason::NotReadable) => why_not(LeftOutReason::NotReadable, true),
-            _ if sent.is_stopped => {
-                let says = format!("Stopped. “{name}” is {still}");
-                return Some(news(&says, String::new()));
-            }
-            [file] if !sent.what.is_dir => why_not(file.why, true),
-            _ => "could not be copied".to_owned(),
+            _ => None,
         };
-        return Some(trouble("", format!("“{name}” {why}. It is {still}")));
+        let file = stopper.or(only);
+        let why = match file.map(|file| file.why) {
+            Some(LeftOutReason::NotWritten) => format!("could not be written to {to_name}"),
+            Some(why) => why_not(why, true),
+            None => "could not be copied".to_owned(),
+        };
+        // What stopped a folder can be one file in it, or the folder itself.
+        let within = file.filter(|file| file.name.trim_start_matches('/') != sent.what.path);
+        return Some(trouble(
+            "",
+            match within {
+                Some(file) => format!("“{}” {why}. “{name}” is {still}", last(&file.name)),
+                None => format!("“{name}” {why}. It is {still}"),
+            },
+        ));
     };
 
     let mut said = Vec::new();
@@ -424,7 +438,7 @@ pub fn crossed(sent: &Sent, end: &TransferOutcome) -> Option<Line> {
         }
     } else if sent.moves() && !end.removed {
         said.push(format!(
-            "“{name}” changed while it was being moved, so it is in {from_name} as well."
+            "“{name}” was copied to {to_name}. It is still in {from_name} as well."
         ));
     } else {
         let done = if sent.moves() { "Moved" } else { "Copied" };

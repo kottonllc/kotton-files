@@ -291,12 +291,13 @@ impl Screen {
     pub fn offers(&self) -> Vec<Choice> {
         match self.window.chosen() {
             _ if self.deleted.is_some() => choices::deleted(),
-            Some((entry, _)) if entry.is_dir => choices::folder(self.crosses()),
+            Some((entry, _)) if entry.is_dir => choices::folder(self.crosses(), self.writes()),
             Some((entry, _)) => choices::file(
                 self.exports(),
                 self.stands_outside(&entry.path),
                 is_opened_outside(&entry.path),
                 self.crosses(),
+                self.writes(),
             ),
             None => Vec::new(),
         }
@@ -468,6 +469,7 @@ impl Screen {
             (_, Does::MoveTo | Does::CopyTo) => self.pick_place(does),
             (_, Does::Into(row)) => self.go_into(store, row),
             (_, Does::Back) => self.go_back(store),
+            (_, Does::More) => self.more(store),
             (_, Does::Place) => self.send(store),
             (_, Does::StopTransfer) => self.stop_transfer(store),
             (_, Does::Cancel) if self.picker.is_some() => self.picker = None,
@@ -515,6 +517,12 @@ impl Screen {
     /// Whether a row can go to another drive: one is held to write, and no files are being copied.
     fn crosses(&self) -> bool {
         self.imports() && self.others(self.window.dir()).next().is_some()
+    }
+
+    /// Whether Files may write in the open drive.
+    fn writes(&self) -> bool {
+        let dir = self.window.dir();
+        self.drives.iter().any(|d| d.dir == dir && d.writes)
     }
 
     /// Ask where to move the row whose menu it was, or a copy of it.
@@ -934,7 +942,9 @@ impl Screen {
             let back = places.open.is_some().then_some(Does::Back);
             let rows = (0..places.rows.len()).map(Does::Into);
             let answers = places.answers.iter().map(|answer| answer.does);
-            return back.into_iter().chain(rows).chain(answers).collect();
+            let more = (places.end != End::All).then_some(Does::More);
+            let places = back.into_iter().chain(rows).chain(more);
+            return places.chain(answers).collect();
         }
         let settings = self.has_settings().then_some(Does::DriveSettings);
         let stops = self.can_stop().then_some(Does::StopTransfer);

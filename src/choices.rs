@@ -36,6 +36,8 @@ pub enum Does {
     Into(usize),
     /// Go back from what is open in the picker to what it is in.
     Back,
+    /// Draw more of the places in the picker, or try again to read them.
+    More,
     /// Move or copy it into what is open in the picker.
     Place,
     /// Stop a move or a copy to another drive.
@@ -93,15 +95,16 @@ const DELETE_APART: Choice = Choice {
 /// The menu of a file. Whether it `exports` is [`Screen::exports`](crate::screen::Screen::exports),
 /// `outside` is how the file stands in another program, and `opens` whether it is of a kind that
 /// is opened there. While the person is being asked about that there is nothing to open and nothing
-/// to be done with. `crosses` is whether there is another drive for it to go to now, and one that is
-/// open in another program is not moved.
+/// to be done with. `crosses` is whether there is another drive for it to go to now, and `leaves`
+/// whether it may be taken from its own. One that is open in another program is not moved.
 pub fn file(
     exports: bool,
     outside: Option<OutsideState>,
     opens: bool,
     crosses: bool,
+    leaves: bool,
 ) -> Vec<Choice> {
-    let moves = !outside.is_some_and(is_open);
+    let moves = leaves && !outside.is_some_and(is_open);
     let outside = match outside {
         Some(OutsideState::Asking) => None,
         Some(state) if is_open(state) => Some(choice("Done editing", "", Does::CloseOutside)),
@@ -128,9 +131,9 @@ fn delete_last(mut menu: Vec<Choice>) -> Vec<Choice> {
     menu
 }
 
-/// The menu of a folder.
-pub fn folder(crosses: bool) -> Vec<Choice> {
-    delete_last(across(crosses, true).collect())
+/// The menu of a folder. The two are as for a file.
+pub fn folder(crosses: bool, leaves: bool) -> Vec<Choice> {
+    delete_last(across(crosses, leaves).collect())
 }
 
 /// The menu of a file in Trash.
