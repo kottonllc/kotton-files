@@ -156,6 +156,7 @@ fn Rows() -> Element {
                 Row {
                     key: "{entry.path}",
                     chosen: chosen.as_ref() == Some(&entry.path),
+                    outside: state(|s| s.stands_outside(&entry.path)).map_or("", words::row_outside),
                     when: entry.modified.map(|at| words::when(at, now)).unwrap_or_default(),
                     entry: entry.clone(),
                 }
@@ -193,7 +194,7 @@ fn more(_: Event<MouseData>) {
 }
 
 #[component]
-fn Row(entry: Rc<Entry>, when: String, chosen: bool) -> Element {
+fn Row(entry: Rc<Entry>, when: String, chosen: bool, outside: &'static str) -> Element {
     let name = entry.name().to_owned();
     // A folder's own size is not that of what is in it, so it has none here.
     let size = if entry.is_dir {
@@ -215,19 +216,35 @@ fn Row(entry: Rc<Entry>, when: String, chosen: bool) -> Element {
             onclick: move |_| update(|s| s.press(&Tree, &path)),
             Icon { shape }
             div { class: "name", "{name}" }
+            if !outside.is_empty() {
+                div { class: "cell outside", "aria-label": outside,
+                    Icon { shape: Shape::Outside }
+                    div { class: "says", "{outside}" }
+                }
+            }
             div { class: "cell size", "{size}" }
             div { class: "cell when", "{when}" }
         }
     }
 }
 
-/// What the panel says of a transfer. It is above what is selected, so that a line which comes or
+/// What the panel says of a transfer, and of files opened in another program. It is above what is selected, so that a line which comes or
 /// goes moves no button there.
 #[component]
 fn Copying() -> Element {
-    let Some(line) = state(|s| s.line().cloned()) else {
-        return rsx! {};
-    };
+    let lines = state(|s| {
+        let lines = s.line().into_iter().chain(s.told_of_outside());
+        lines.cloned().collect::<Vec<_>>()
+    });
+    rsx! {
+        for (i , line) in lines.into_iter().enumerate() {
+            Said { key: "{i}", line }
+        }
+    }
+}
+
+#[component]
+fn Said(line: Line) -> Element {
     let Line {
         says,
         more,
@@ -270,7 +287,8 @@ fn About(entry: Entry, strip: Strip) -> Element {
     } else {
         words::size(entry.size)
     };
-    let choices = choices::listed(strip, state(|s| s.exports()));
+    let choices = state(|s| choices::listed(strip, s.exports(), s.outside()));
+    let outside = state(|s| s.stands_outside(&entry.path));
     match strip {
         Strip::Asking => rsx! {
             Question { asks: words::delete(&name, entry.is_dir), choices }
@@ -283,6 +301,7 @@ fn About(entry: Entry, strip: Strip) -> Element {
                 name,
                 detail: size,
                 problem: if let Strip::Kept(why) = strip { why } else { "" },
+                note: outside.map_or("", words::outside),
                 choices,
             }
         },
@@ -295,7 +314,8 @@ fn Told(
     name: String,
     detail: String,
     problem: &'static str,
-    choices: &'static [Choice],
+    #[props(default)] note: &'static str,
+    choices: Vec<Choice>,
 ) -> Element {
     rsx! {
         div { class: "panel",
@@ -308,13 +328,16 @@ fn Told(
                 }
             }
             Choices { choices }
+            if !note.is_empty() {
+                div { class: "detail note", "{note}" }
+            }
         }
     }
 }
 
 /// A question, what comes of saying yes, and the answers.
 #[component]
-fn Question(asks: (String, &'static str), choices: &'static [Choice]) -> Element {
+fn Question(asks: (String, &'static str), choices: Vec<Choice>) -> Element {
     let (question, detail) = asks;
     rsx! {
         div { class: "panel", role: "alertdialog", "aria-label": "{question}",
@@ -448,10 +471,10 @@ fn act(does: Does) {
 }
 
 #[component]
-fn Choices(choices: &'static [Choice]) -> Element {
+fn Choices(choices: Vec<Choice>) -> Element {
     rsx! {
         div { class: "choices",
-            for Choice { says , class , does } in choices.iter().copied() {
+            for Choice { says , class , does } in choices {
                 Button { key: "{says}", says, class, onclick: move |_| act(does) }
             }
         }
@@ -487,6 +510,8 @@ enum Shape {
     Folder,
     File,
     Arrow,
+    /// Open in another program.
+    Outside,
     // The four of the sidebar.
     Tray,
     Page,
@@ -512,6 +537,12 @@ impl Shape {
                 "1.5",
             ),
             Shape::Arrow => ("M9 6l6 6-6 6", "none", p.quiet, "2"),
+            Shape::Outside => (
+                "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4",
+                "none",
+                p.quiet,
+                "2",
+            ),
             Shape::Tray => line(
                 "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
             ),
@@ -531,7 +562,7 @@ impl Shape {
 // colours when the theme changed. Each is drawn for both themes, and the style sheet shows one.
 #[component]
 fn Icon(shape: Shape) -> Element {
-    let size = if shape == Shape::Arrow {
+    let size = if matches!(shape, Shape::Arrow | Shape::Outside) {
         "arrow"
     } else {
         "icon"

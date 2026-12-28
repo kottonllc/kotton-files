@@ -12,9 +12,9 @@ pub fn css() -> String {
     let beside = look::SIDEBAR + tokens::NO_WHEN;
     format!(
         "{}\n{SHEET}\n\
-         @media (max-width:{}px){{.when{{display:none}}}}\n\
+         @media (max-width:{}px){{.when,.says{{display:none}}}}\n\
          @media (max-width:{}px){{.bin{{display:flex}}}}\n\
-         @media (min-width:{}px) and (max-width:{beside}px){{.when{{display:none}}}}\n\
+         @media (min-width:{}px) and (max-width:{beside}px){{.when,.says{{display:none}}}}\n\
          @media (max-width:{}px){{.deleted .size{{display:none}}}}\n\
          @media (max-width:{}px){{.deleted .ago{{display:none}}}}",
         tokens::css(),
@@ -50,6 +50,8 @@ overflow-y:auto}
 .list{flex:1;min-height:0;overflow-y:auto;box-sizing:border-box;padding:var(--gap)}
 .size{width:var(--size-width)}
 .when{width:var(--when-width)}
+.outside{display:flex;align-items:center;gap:var(--gap-small)}
+.note{flex:1 1 100%}
 .ago,.left{width:var(--days-width)}
 .place{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:pre}
 .deleted .name{flex-grow:2}

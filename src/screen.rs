@@ -3,10 +3,11 @@
 
 use std::time::Instant;
 
-use kotton_sdk::fs::{Transfer, TransferDirection, TransferState};
+use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{Does, WAIT};
 use crate::deleted::Deleted;
+use crate::outside::{At, Dir, Outside};
 use crate::window::{Store, Strip, Window};
 use crate::words::{self, Line};
 
@@ -52,6 +53,8 @@ pub struct Screen {
     /// Whether files are being copied.
     copying: bool,
     over: Over,
+    /// The files open in another program.
+    outside: Outside,
 }
 
 impl Screen {
@@ -97,6 +100,9 @@ impl Screen {
         if does.confirms() && !self.asked.is_some_and(waited) {
             return;
         }
+        if matches!(does, Does::Ask | Does::Delete) && self.keeps() {
+            return;
+        }
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
@@ -105,12 +111,20 @@ impl Screen {
             (Some(deleted), Does::Cancel) => deleted.cancel(),
             (None, Does::Import) => self.ask_transfer(store, TransferDirection::BringingIn),
             (None, Does::Export) => self.ask_transfer(store, TransferDirection::SavingOut),
+            (None, Does::OpenOutside | Does::CloseOutside) => self.act_outside(store, does),
             (None, Does::Ask) => self.window.ask(),
             (None, Does::AskFolder) => self.window.ask_folder(),
             (None, Does::Delete) => self.window.delete(store),
             (None, Does::Cancel) => self.window.keep(),
             // Only a folder and its files have the first, and only a deleted file the others.
-            (Some(_), Does::AskFolder | Does::Import | Does::Export)
+            (
+                Some(_),
+                Does::AskFolder
+                | Does::Import
+                | Does::Export
+                | Does::OpenOutside
+                | Does::CloseOutside,
+            )
             | (None, Does::PutBack | Does::KeepBoth) => {}
         }
         if does.asks() {
@@ -144,6 +158,36 @@ impl Screen {
         }
     }
 
+    /// Whether the selected file is not deleted for now, which is then said, and a question about it
+    /// taken away.
+    fn keeps(&mut self) -> bool {
+        let file = match self.window.strip() {
+            Some((file, _)) if self.deleted.is_none() && !file.is_dir => at(&file.path),
+            _ => return false,
+        };
+        let keeps = self.outside.keeps(&file);
+        if keeps {
+            self.window.keep();
+        }
+        keeps
+    }
+
+    /// Ask that the selected file be opened in another program, or say that the person is done with
+    /// it there, whichever is offered.
+    fn act_outside(&mut self, store: &impl Store, does: Does) {
+        if self.outside() != Some(does) {
+            return;
+        }
+        let Some((file, Strip::About | Strip::Kept(_))) = self.window.strip() else {
+            return;
+        };
+        let at = at(&file.path);
+        match does {
+            Does::CloseOutside => self.outside.close(store, &at),
+            _ => self.outside.open(store, at),
+        }
+    }
+
     /// Ask how the transfer stands, and say whether that is news.
     fn hear(&mut self, store: &impl Store) -> bool {
         let (line, copying, over) = match store.transfer() {
@@ -173,12 +217,20 @@ impl Screen {
         self.look(store, false)
     }
 
-    /// Take away how the last transfer ended, which a click on anything else does. That files are
+    /// Kotton said that a file open in another program changed. Read how each stands, and what the
+    /// window shows. Says whether any of it changed.
+    pub fn told_outside(&mut self, store: &impl Store) -> bool {
+        self.outside.changed();
+        self.look(store, false)
+    }
+
+    /// Take away how the last transfer ended and what did not open, which a click on anything else does. That files are
     /// being copied stays said.
     fn put_away(&mut self) {
         if !self.copying {
             self.line = None;
         }
+        self.outside.put_away();
     }
 
     /// What the panel says of a transfer.
@@ -198,16 +250,41 @@ impl Screen {
         self.imports() && file
     }
 
+    /// What is told of files opened in another program: one that did not open, whose save came
+    /// back or did not, that is done with, or that is not deleted yet.
+    pub fn told_of_outside(&self) -> &[Line] {
+        self.outside.told()
+    }
+
+    /// Which can be done with what is selected: to open it in another program, or to be done with it
+    /// there. Neither, with a folder, in Trash, or while the person is being asked.
+    pub fn outside(&self) -> Option<Does> {
+        let (file, _) = self.window.strip()?;
+        if self.deleted.is_some() || file.is_dir {
+            return None;
+        }
+        match self.stands_outside(&file.path) {
+            Some(OutsideState::Asking) => None,
+            Some(OutsideState::Open) => Some(Does::CloseOutside),
+            _ => Some(Does::OpenOutside),
+        }
+    }
+
+    /// How a file stands in another program, or `None` where it was not asked for.
+    pub fn stands_outside(&self, path: &str) -> Option<OutsideState> {
+        self.outside.state(&at(path))
+    }
+
     /// How many times the store was asked to list what the window shows.
     pub fn listings(&self) -> u64 {
         let shown = self.deleted.as_ref().map_or(0, Deleted::listings);
         self.window.listings() + self.left + shown
     }
 
-    /// Read how the transfer stands, what the window shows, unless it was `just_read` and no
-    /// transfer changed, and what the sidebar does. Says whether any of it changed.
+    /// Read how the transfer and the files open in another program stand, what the window shows,
+    /// unless it was `just_read` and none of those changed, and what the sidebar does. Says whether any of it changed.
     pub fn look(&mut self, store: &impl Store, just_read: bool) -> bool {
-        let news = self.hear(store);
+        let news = self.hear(store) | self.outside.hear(store);
         let places = PLACES.map(|place| store.is_folder(place));
         let sees_deleted = match store.deleted(None, 1) {
             Ok(_) => true,
@@ -266,5 +343,13 @@ impl Screen {
         }
         let steps = self.window.path().into_iter();
         steps.map(|(name, to)| (name, Go::Folder(to))).collect()
+    }
+}
+
+/// Where a file of the tree on show is.
+fn at(path: &str) -> At {
+    At {
+        dir: Dir::Root,
+        path: path.to_owned(),
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What Files says: sizes, dates, and why something could not be done.
 
-use kotton_sdk::fs::{LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
+use kotton_sdk::fs::{LeftOut, LeftOutReason, OutsideState, TransferDirection, TransferOutcome};
 
 use crate::deleted::Kept;
 
@@ -218,7 +218,7 @@ pub fn not_put_back(answer: &str) -> &'static str {
     }
 }
 
-/// What the panel says of a transfer.
+/// What the panel says of a transfer, or of a file opened in another program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub says: String,
@@ -226,6 +226,94 @@ pub struct Line {
     pub more: String,
     /// Whether `more` is drawn as why something was not done.
     pub problem: bool,
+}
+
+/// What the row of a file says of how it stands in another program.
+pub fn row_outside(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Asking => "Waiting for your answer",
+        OutsideState::Open => "Open in another program",
+        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+    }
+}
+
+/// Why a file is not deleted while it is open in another program, or about to be.
+pub fn not_deleted_yet(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Asking => {
+            "Kotton is asking whether to open this file in another program. Answer that first, \
+             then delete it."
+        }
+        OutsideState::Open => {
+            "This file is open in another program. Choose Done editing first, then delete it."
+        }
+        OutsideState::NotOpened | OutsideState::Closed | OutsideState::NotRemoved => "",
+    }
+}
+
+/// What is said where the file had changed here, so that an edit was saved under another name.
+pub fn beside(name: &str, beside: &str) -> Line {
+    let says =
+        format!("“{name}” changed here while it was open. Your edit is saved as “{beside}”.");
+    news(&says, String::new())
+}
+
+/// What is said of a file's first save brought back, once the version from before is in Trash.
+pub const SAVED: &str = "Saved. The version from before is in Trash.";
+/// What is said once a file is no longer open in another program.
+pub const DONE: &str = "What you save in the other program now does not come back.";
+
+/// Why Kotton was not asked to open a file in another program, from what was answered to the ask.
+pub fn not_opened(answer: &str) -> &'static str {
+    if refused(answer) {
+        "Files is not allowed to open this in another program."
+    } else if answer.starts_with("over the limit: ") {
+        "Eight files are open in other programs. Choose Done editing on one first."
+    } else if answer == "Kotton does not open this kind of file in another program" {
+        "Kotton does not open this kind of file in another program. Export it instead."
+    } else {
+        "This file could not be opened in another program."
+    }
+}
+
+/// Something that went as it should.
+pub fn news(says: &str, more: String) -> Line {
+    Line {
+        says: says.to_owned(),
+        more,
+        problem: false,
+    }
+}
+
+/// Why a file is not closed, from what was answered to Done editing.
+pub fn not_closed(answer: &str) -> &'static str {
+    if answer == "not open outside" {
+        "This file is no longer open in another program."
+    } else {
+        "Kotton could not finish with this file. Choose Done editing again."
+    }
+}
+
+/// The last part of a path.
+pub fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// What the panel says under a file, of how it stands in another program.
+pub fn outside(state: OutsideState) -> &'static str {
+    match state {
+        OutsideState::Open => {
+            "What you save there comes back here until you choose Done editing, or Kotton locks or \
+             quits. Then the copy on this computer is removed. It can stay readable longer if the \
+             power is lost, or on Windows while the program holds it. A save in the last two \
+             seconds before a lock, or after it, does not come back."
+        }
+        OutsideState::NotRemoved => {
+            "A program is still holding this file’s copy on this computer. Close it there, and \
+             Kotton will remove the copy."
+        }
+        OutsideState::Asking | OutsideState::NotOpened | OutsideState::Closed => "",
+    }
 }
 
 /// The most files a transfer names as left out.
@@ -256,16 +344,16 @@ pub fn copying(way: TransferDirection, n: u32) -> Line {
 pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     let imports = way == TransferDirection::BringingIn;
     if let Some(why) = &end.refused {
-        return Some(problem("", why.clone()));
+        return Some(trouble("", why.clone()));
     }
     if end.cut_short {
         return Some(if imports {
-            problem(
+            trouble(
                 "The last import was cut short.",
                 "Some files may not have come in; the ones that did are in the list.".to_owned(),
             )
         } else {
-            problem(
+            trouble(
                 "The last export was cut short.",
                 "Some copies may not have been saved.".to_owned(),
             )
@@ -319,7 +407,8 @@ pub fn copied(way: TransferDirection, end: &TransferOutcome) -> Option<Line> {
     })
 }
 
-fn problem(says: &str, more: String) -> Line {
+/// Something that was not done, and why.
+pub fn trouble(says: &str, more: String) -> Line {
     Line {
         says: says.to_owned(),
         more,
@@ -330,10 +419,7 @@ fn problem(says: &str, more: String) -> Line {
 /// Whether the transfer stopped where it was going, and a sentence for each way that files were
 /// left out. The name of an export is where the file is in the tree, and its last part is said.
 fn left_out(imports: bool, end: &TransferOutcome) -> (bool, Vec<String>) {
-    let name = |file: &LeftOut| {
-        let name = file.name.rsplit('/').next().unwrap_or_default();
-        format!("“{name}”")
-    };
+    let name = |file: &LeftOut| format!("“{}”", last(&file.name));
     let unnamed = end.left_out_count.saturating_sub(end.left_out.len() as u32);
     let mut said = Vec::new();
     let stopped = end
@@ -410,7 +496,7 @@ pub fn not_asked(answer: &str, way: TransferDirection) -> &'static str {
 
 /// What the panel says where none was.
 pub fn unasked(answer: &str, way: TransferDirection) -> Line {
-    problem("", not_asked(answer, way).to_owned())
+    trouble("", not_asked(answer, way).to_owned())
 }
 
 /// Why a file or a folder is still there, from what the store answered.

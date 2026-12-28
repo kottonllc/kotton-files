@@ -6,6 +6,7 @@ use std::rc::Rc;
 use kotton_sdk::fs::Transfer;
 
 use crate::deleted::Kept;
+use crate::outside::{At, Standing};
 use crate::words;
 
 /// The most entries asked of the store at once, which is the most it gives.
@@ -41,6 +42,13 @@ pub trait Store {
     /// How the one transfer stands, or `None` where none was asked for. One that is over is
     /// answered until the next is asked for.
     fn transfer(&self) -> Option<Transfer>;
+    /// Ask that a file be opened in the computer's own program for its kind. An answer of `Ok` says
+    /// that it was asked and no more.
+    fn open_outside(&self, at: &At) -> Result<(), String>;
+    /// Say that the person is done with a file open outside.
+    fn close_outside(&self, at: &At) -> Result<(), String>;
+    /// How each file stands that was asked for since Files started.
+    fn outside(&self) -> Vec<Standing>;
 }
 
 /// One file or folder.
