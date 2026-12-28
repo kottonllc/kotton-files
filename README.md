@@ -17,8 +17,8 @@ store: its tests run against a stand-in for one.
   on any part of it goes there, or lists the open folder again.
 - A click on a file selects it, and a panel names it and offers Delete. An open folder has
   Delete folder beside its path, which takes everything in it in one step. Each asks once, and
-  says that what is deleted moves to Trash and is kept for 30 days. What cannot be
-  deleted says why, and a file that is no longer there loses its row.
+  says that what is deleted stays in Trash for 30 days. What cannot be deleted says why, and a
+  file that is no longer there loses its row.
 - Import, beside the path of any folder, opens the computer's own dialog, and the files the person
   picks there are copied into the open folder. Export, in the panel about a selected file, saves a
   copy of it into a folder the person picks the same way. A name that is taken is kept, and the
@@ -27,16 +27,16 @@ store: its tests run against a stand-in for one.
   it ended, until the next click on anything else: how many came, each that was left out and why,
   or that it was cut short, which is said when Files next starts. While files are being copied it
   offers no other Import or Export.
-- Use external app, beside Export, asks that the selected file be opened in the computer's own
+- Open externally…, beside Export, asks that the selected file be opened in the computer's own
   program for its kind. Kotton asks the person first, on a card of its own. While it asks, the row
-  of the file says `Waiting for your answer`. While the file is open it says `Open in another program`
-  and the button is Done editing, since no computer says when a program is done with a file. The panel says what comes back and what does not,
-  and how long the copy on the computer can stay readable. Once the file is closed the list is read
-  again. Above the panel, once and until the next click, Files says why a file was not opened or a
-  save did not come back, that the version from before is in Trash, under which other name an edit was
-  saved where the file had changed here meanwhile, and, once it is closed, that what is saved in the
-  other program no longer comes back. A file that is open, or asked about, is not deleted: Files says
-  what to do first. Where a program still holds the copy after Done editing, the panel says so.
+  of the file says `Waiting for your answer`. While the file is open it says `Open externally` and
+  the button is Done editing, since no computer says when a program is done with a file. The panel
+  says in one line that saves come back until then. Once the file is closed the list is read again.
+  Above the panel, once and until the next click, Files says why a file was not opened or a save
+  did not come back, that the earlier version is in Trash, under which other name an edit was saved
+  where the file had changed here meanwhile, and, once it is closed, that later saves in the other
+  program won't come back. A file that is open, or asked about, is not deleted: Files says what to
+  do first. Where a program still uses the copy after Done editing, the panel says so.
 - Trash lists the files that are kept, newest first: name, where it was, size, when it
   was deleted and how many days are left, a part of a day counted as one. A folder is there as the
   files that were in it. A narrow window leaves out the size and then the day, and the panel about
