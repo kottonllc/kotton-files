@@ -7,7 +7,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::drives::{self, Dir, Drive};
+use crate::drives::{self, Dir, Drive, Facts};
 use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
 use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
@@ -70,7 +70,7 @@ pub struct Foot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Side {
     pub name: String,
-    /// Who keeps the drive, where that is told.
+    /// Where the drive is, where that is told.
     pub says: Option<String>,
     /// Whether that is another than this device.
     pub away: bool,
@@ -103,6 +103,8 @@ pub struct Screen {
     asked: Option<Instant>,
     /// What is said of a transfer.
     line: Option<Line>,
+    /// Why Kotton was asked for no card of a drive's.
+    unasked: Option<Line>,
     /// Whether files are being copied.
     copying: bool,
     over: Over,
@@ -113,6 +115,8 @@ pub struct Screen {
     up: Option<Up>,
     /// The row that the last click was on, by its path, and when that was.
     clicked: Option<(String, Instant)>,
+    /// Which of the [`stops`](Self::stops) the Tab key is on.
+    stop: Option<Does>,
 }
 
 impl Screen {
@@ -247,6 +251,8 @@ impl Screen {
             None => self.window.pick(row),
         }
         self.up = Some(Up::Menu(row.to_owned(), y));
+        // A right click comes with no press of the pointer.
+        self.leave_stop();
         self.take_down();
     }
 
@@ -351,7 +357,8 @@ impl Screen {
     /// which are open in another program. Where one is, the last line about it stands in place of
     /// saying so.
     pub fn foot(&self) -> Foot {
-        let told = self.line.iter().chain(self.outside.told()).cloned();
+        let own = self.line.iter().chain(&self.unasked);
+        let told = own.chain(self.outside.told()).cloned();
         let mut lines: Vec<(Line, bool)> = told.map(|line| (line, false)).collect();
         if let Some(line) = self.of_chosen() {
             // That its copy is held is told once in Kotton's words too.
@@ -427,6 +434,11 @@ impl Screen {
             return;
         }
         match (&mut self.deleted, does) {
+            (_, Does::NewDrive) => {
+                let asked = store.ask_new_drive();
+                self.unasked = asked.err().map(|_| words::no_new_drive());
+            }
+            (_, Does::DriveSettings) => self.ask_settings(store),
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
             (Some(deleted), Does::PutBack) => deleted.put_back(store),
@@ -657,6 +669,7 @@ impl Screen {
         if !self.copying {
             self.line = None;
         }
+        self.unasked = None;
         self.outside.put_away();
     }
 
@@ -668,6 +681,62 @@ impl Screen {
     /// Whether files can be brought in: beside the path of a folder, while none are being copied.
     pub fn imports(&self) -> bool {
         self.deleted.is_none() && !self.drives.is_empty() && !self.copying
+    }
+
+    /// Whether the open drive has settings: while its files are on show, where Kotton says that
+    /// this device keeps it.
+    pub fn has_settings(&self) -> bool {
+        let open = self.drives.iter().find(|d| Some(d.dir) == self.shown());
+        let facts = open.and_then(|drive| drive.facts.as_ref());
+        facts.is_some_and(Facts::is_here)
+    }
+
+    fn ask_settings(&mut self, store: &impl Store) {
+        if self.has_settings() {
+            let asked = store.ask_drive_settings(self.window.dir());
+            self.unasked = asked.err().map(|why| words::no_settings(&why));
+        }
+    }
+
+    /// What the Tab key goes through, in order. The compositor gives an app's window the keys and
+    /// no element the focus, so Files keeps where Tab is, and only for what asks for a card.
+    fn stops(&self) -> Vec<Does> {
+        let settings = self.has_settings().then_some(Does::DriveSettings);
+        std::iter::once(Does::NewDrive).chain(settings).collect()
+    }
+
+    /// Whether a question, a menu or the list of open files is over the stops.
+    fn is_covered(&self) -> bool {
+        self.up.is_some() || self.question().is_some()
+    }
+
+    /// Go to the next stop or `back` to the one before, unless something is over them. Says
+    /// whether it did.
+    pub fn tab(&mut self, back: bool) -> bool {
+        if self.is_covered() {
+            return false;
+        }
+        let stops = self.stops();
+        let at = stops.iter().position(|stop| Some(*stop) == self.stop);
+        let next = match (at, back) {
+            (None, false) => 0,
+            (None, true) => stops.len() - 1,
+            (Some(at), false) => (at + 1) % stops.len(),
+            (Some(at), true) => (at + stops.len() - 1) % stops.len(),
+        };
+        self.stop = Some(stops[next]);
+        true
+    }
+
+    /// The stop that Tab is on, which Enter and Space press.
+    pub fn stop(&self) -> Option<Does> {
+        let is_there = |stop: &Does| !self.is_covered() && self.stops().contains(stop);
+        self.stop.filter(is_there)
+    }
+
+    /// Take Tab off its stop, which the pointer does. Says whether it was on one.
+    pub fn leave_stop(&mut self) -> bool {
+        self.stop.take().is_some()
     }
 
     /// Whether a copy of what is selected can be saved out: of a file, while none are being
@@ -738,7 +807,7 @@ impl Screen {
     pub fn sidebar(&self) -> Vec<Side> {
         let drives = self.drives.iter().map(|drive| Side {
             name: self.name(drive.dir),
-            says: drive.facts.as_ref().map(words::kept_by),
+            says: drive.facts.as_ref().map(words::hosted_by),
             away: drive.facts.as_ref().is_some_and(|facts| !facts.is_here()),
             to: Go::Drive(drive.dir),
             here: self.shown() == Some(drive.dir),

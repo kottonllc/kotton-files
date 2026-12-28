@@ -47,6 +47,11 @@ pub trait Store {
     fn open_outside(&self, at: &At) -> Result<(), String>;
     /// Say that the person is done with a file open outside.
     fn close_outside(&self, at: &At) -> Result<(), String>;
+    /// Ask that Kotton show its own card for making a drive. An answer of `Ok` says that it was
+    /// asked and no more.
+    fn ask_new_drive(&self) -> Result<(), String>;
+    /// Ask that Kotton show its own card for a drive. An answer of `Ok` says the same.
+    fn ask_drive_settings(&self, dir: Dir) -> Result<(), String>;
     /// How each file of the drive stands that was asked for since Files started.
     fn outside(&self, dir: Dir) -> Vec<Standing>;
     /// How the one transfer stands, whichever drive it is of, or `None` where none was asked for.

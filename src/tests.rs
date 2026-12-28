@@ -293,6 +293,16 @@ impl Store for Tree {
         self.ask_outside(format!("done {}", at.path))
     }
 
+    fn ask_new_drive(&self) -> Result<(), String> {
+        self.calls.borrow_mut().push("ask_new_drive");
+        self.unasked.get().map_or(Ok(()), |why| Err(why.to_owned()))
+    }
+
+    fn ask_drive_settings(&self, dir: Dir) -> Result<(), String> {
+        self.on("ask_drive_settings", dir);
+        self.unasked.get().map_or(Ok(()), |why| Err(why.to_owned()))
+    }
+
     fn outside(&self, dir: Dir) -> Vec<Standing> {
         self.on("outside", dir);
         let files = self.outside.borrow();

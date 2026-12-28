@@ -26,6 +26,7 @@ const LENGTHS: &[(&str, u32)] = &[
     ("choice-width", 116),
     ("dots", DOTS),
     ("mark", 16),
+    ("ring", 2),
     ("radius-inner", 6),
     ("item-height", ITEM),
     ("menu-width", 208),

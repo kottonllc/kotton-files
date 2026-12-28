@@ -137,6 +137,16 @@ impl Store for Tree {
         no()
     }
 
+    fn ask_new_drive(&self) -> Result<(), String> {
+        note("ask_new_drive");
+        no()
+    }
+
+    fn ask_drive_settings(&self, _: Dir) -> Result<(), String> {
+        note("ask_drive_settings");
+        no()
+    }
+
     fn outside(&self, dir: Dir) -> Vec<Standing> {
         note("outside");
         let standing = |state| Standing {
