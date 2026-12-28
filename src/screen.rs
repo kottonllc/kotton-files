@@ -5,10 +5,10 @@ use std::time::Instant;
 
 use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
-use crate::choices::{Does, WAIT};
-use crate::deleted::Deleted;
-use crate::outside::{At, Dir, Outside};
-use crate::window::{Store, Strip, Window};
+use crate::choices::{self, Choice, Does, WAIT};
+use crate::deleted::{Deleted, Picked};
+use crate::outside::{At, Dir, Ended, Outside};
+use crate::window::{Chosen, Entry, Store, Window};
 use crate::words::{self, Line};
 
 /// Somewhere a click can lead.
@@ -35,6 +35,34 @@ enum Over {
     Before,
 }
 
+/// What a click elsewhere takes away. There is one at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Up {
+    /// The menu of a row, by its path or its deleted file's id, and how far down the window the
+    /// pointer was, in logical pixels.
+    Menu(String, f64),
+    /// The list of the files open in another program.
+    Open,
+}
+
+/// A question in the middle of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub asks: String,
+    /// What comes of a yes.
+    pub says: &'static str,
+    pub answers: Vec<Choice>,
+}
+
+/// What is said at the bottom of the window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Foot {
+    /// Each line, and whether it offers Done editing for the file it is about.
+    pub lines: Vec<(Line, bool)>,
+    /// Where each file open in another program is, where there is more than one.
+    pub open: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Screen {
     pub window: Window,
@@ -48,13 +76,16 @@ pub struct Screen {
     left: u64,
     /// When the last question was asked.
     asked: Option<Instant>,
-    /// What the panel says of a transfer.
+    /// What is said of a transfer.
     line: Option<Line>,
     /// Whether files are being copied.
     copying: bool,
     over: Over,
     /// The files open in another program.
     outside: Outside,
+    up: Option<Up>,
+    /// What the person said yes to deleting, while Kotton ends what is open in it.
+    deleting: Vec<Entry>,
 }
 
 impl Screen {
@@ -80,6 +111,154 @@ impl Screen {
         }
     }
 
+    /// Open the menu of a row, by its path or its deleted file's id, and select the file it is of.
+    /// `y` is how far down the window the pointer was.
+    pub fn menu(&mut self, row: &str, y: f64) {
+        self.put_away();
+        match &mut self.deleted {
+            Some(deleted) => deleted.press(row),
+            None => self.window.pick(row),
+        }
+        self.up = Some(Up::Menu(row.to_owned(), y));
+        self.take_down();
+    }
+
+    /// Show the list of the files open in another program.
+    pub fn show_open(&mut self) {
+        self.put_away();
+        self.up = Some(Up::Open);
+    }
+
+    pub fn up(&self) -> Option<&Up> {
+        self.up.as_ref()
+    }
+
+    /// How far down the pointer was when the menu of this row was opened, while it is up.
+    pub fn menu_of(&self, row: &str) -> Option<f64> {
+        match &self.up {
+            Some(Up::Menu(of, y)) if of == row => Some(*y),
+            _ => None,
+        }
+    }
+
+    /// What the menu that is up offers.
+    pub fn offers(&self) -> Vec<Choice> {
+        match self.window.chosen() {
+            _ if self.deleted.is_some() => choices::deleted(),
+            Some((entry, _)) if entry.is_dir => choices::folder(),
+            Some((entry, _)) => choices::file(self.exports(), self.stands_outside(&entry.path)),
+            None => Vec::new(),
+        }
+    }
+
+    /// Take away the menu or the list that is up, which a click elsewhere does.
+    pub fn close(&mut self) {
+        // A folder is taken up for its menu alone.
+        if self.up.take().is_some() && self.window.chosen().is_some_and(|(e, _)| e.is_dir) {
+            self.window.keep();
+        }
+    }
+
+    /// Escape answers a question with no, or takes away what is up. Says whether there was either.
+    pub fn escape(&mut self) -> bool {
+        if self.question().is_some() {
+            self.cancel();
+            return true;
+        }
+        let was_up = self.up.is_some();
+        self.close();
+        was_up
+    }
+
+    fn cancel(&mut self) {
+        match &mut self.deleted {
+            Some(deleted) => deleted.cancel(),
+            None => self.window.keep(),
+        }
+    }
+
+    /// The question that is up. While there is one, nothing under it can be pressed.
+    pub fn question(&self) -> Option<Question> {
+        let ((asks, says), answers) = match &self.deleted {
+            Some(deleted) => match deleted.picked()? {
+                (file, Picked::Asking) => (words::delete_now(file.name()), choices::delete()),
+                (file, Picked::Taken) => (words::taken(file), choices::keep_both()),
+                _ => return None,
+            },
+            None => match self.window.chosen()? {
+                (entry, Chosen::Asking) => {
+                    let open = self.outside.is_open(entry);
+                    let words = words::delete(entry.name(), entry.is_dir, open);
+                    (words, choices::delete())
+                }
+                _ => return None,
+            },
+        };
+        Some(Question {
+            asks,
+            says,
+            answers,
+        })
+    }
+
+    /// Say that the person is done with a file, from the bottom of the window.
+    pub fn done(&mut self, store: &impl Store, path: &str) {
+        self.put_away();
+        self.outside.close(store, &at(path));
+    }
+
+    /// What is said at the bottom of the window: how a transfer stands, what is told of files, and
+    /// which are open in another program. Where one is, the last line about it stands in place of
+    /// saying so.
+    pub fn foot(&self) -> Foot {
+        let told = self.line.iter().chain(self.outside.told()).cloned();
+        let mut lines: Vec<(Line, bool)> = told.map(|line| (line, false)).collect();
+        if let Some(line) = self.of_chosen() {
+            // That its copy is held is told once in Kotton's words too.
+            let is_told = |(told, _): &(Line, bool)| told.of == line.of;
+            if line.problem || !lines.iter().any(is_told) {
+                lines.push((line, false));
+            }
+        }
+        let open = self.outside.open_now();
+        let mut open: Vec<String> = open.into_iter().map(|at| at.path.clone()).collect();
+        if let [path] = open.as_slice() {
+            let about = |(line, _): &&mut (Line, bool)| line.of.as_ref() == Some(path);
+            match lines.iter_mut().rev().find(about) {
+                Some((_, done)) => *done = true,
+                None => {
+                    let line = words::news(words::last(path), words::IS_OPEN.to_owned());
+                    lines.push((line.of(path), true));
+                }
+            }
+            open.clear();
+        }
+        Foot { lines, open }
+    }
+
+    /// What is said of the selected file for as long as it is selected: why it was not deleted or
+    /// put back, that it is gone, or that a program held its copy.
+    fn of_chosen(&self) -> Option<Line> {
+        let (path, why) = match &self.deleted {
+            Some(deleted) => match deleted.picked()? {
+                (file, Picked::Failed(why)) => (&file.path, why),
+                (file, Picked::Gone) => (&file.path, words::GONE),
+                _ => return None,
+            },
+            None => match self.window.chosen()? {
+                (entry, Chosen::Kept(why)) => (&entry.path, why),
+                (entry, Chosen::Gone) => (&entry.path, words::GONE),
+                (entry, _) => {
+                    let state = self.stands_outside(&entry.path)?;
+                    let name = entry.name();
+                    let held = || words::news(name, words::HELD.to_owned()).of(&entry.path);
+                    return (state == OutsideState::NotRemoved).then(held);
+                }
+            },
+        };
+        Some(words::trouble(words::last(path), why.to_owned()).of(path))
+    }
+
     /// Draw more rows of the list, or try again to read it.
     pub fn more(&mut self, store: &impl Store) {
         self.put_away();
@@ -100,9 +279,6 @@ impl Screen {
         if does.confirms() && !self.asked.is_some_and(waited) {
             return;
         }
-        if matches!(does, Does::Ask | Does::Delete) && self.keeps() {
-            return;
-        }
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
@@ -112,9 +288,15 @@ impl Screen {
             (None, Does::Import) => self.ask_transfer(store, TransferDirection::BringingIn),
             (None, Does::Export) => self.ask_transfer(store, TransferDirection::SavingOut),
             (None, Does::OpenOutside | Does::CloseOutside) => self.act_outside(store, does),
-            (None, Does::Ask) => self.window.ask(),
-            (None, Does::AskFolder) => self.window.ask_folder(),
-            (None, Does::Delete) => self.window.delete(store),
+            (None, Does::Ask) => {
+                self.window.ask();
+                self.keep_if_asking();
+            }
+            (None, Does::AskFolder) => {
+                self.window.ask_folder();
+                self.keep_if_asking();
+            }
+            (None, Does::Delete) => self.delete(store),
             (None, Does::Cancel) => self.window.keep(),
             // Only a folder and its files have the first, and only a deleted file the others.
             (
@@ -142,8 +324,8 @@ impl Screen {
         }
         let asked = match way {
             TransferDirection::BringingIn => store.import_into(self.window.folder()),
-            TransferDirection::SavingOut => match self.window.strip() {
-                Some((file, Strip::About | Strip::Kept(_))) if !file.is_dir => {
+            TransferDirection::SavingOut => match self.window.chosen() {
+                Some((file, Chosen::Quiet | Chosen::Kept(_))) if !file.is_dir => {
                     store.export_copy(std::slice::from_ref(&file.path))
                 }
                 _ => return,
@@ -158,29 +340,67 @@ impl Screen {
         }
     }
 
-    /// Whether the selected file is not deleted for now, which is then said, and a question about it
-    /// taken away.
-    fn keeps(&mut self) -> bool {
-        let file = match self.window.strip() {
-            Some((file, _)) if self.deleted.is_none() && !file.is_dir => at(&file.path),
-            _ => return false,
+    /// Take the question away again where the person is being asked by Kotton about the file, or
+    /// about one in the folder.
+    fn keep_if_asking(&mut self) {
+        let asking = match self.window.chosen() {
+            Some((what, Chosen::Asking)) => self.outside.is_asking(what),
+            _ => false,
         };
-        let keeps = self.outside.keeps(&file);
-        if keeps {
+        if asking {
             self.window.keep();
         }
-        keeps
+    }
+
+    /// Delete what was asked about, once nothing in it is open in another program.
+    fn delete(&mut self, store: &impl Store) {
+        let Some((what, Chosen::Asking)) = self.window.chosen() else {
+            return;
+        };
+        let what = what.clone();
+        match self.outside.end(store, &what) {
+            Ended::All => self.window.delete(store),
+            Ended::NotYet => {
+                self.window.keep();
+                if !self.deleting.contains(&what) {
+                    self.deleting.push(what);
+                }
+            }
+            Ended::No => self.window.keep(),
+        }
+    }
+
+    /// Delete each thing the person said yes to whose files have ended since. Says whether that
+    /// changed anything.
+    fn delete_ended(&mut self, store: &impl Store) -> bool {
+        let mut changed = false;
+        for what in std::mem::take(&mut self.deleting) {
+            match self.outside.end(store, &what) {
+                Ended::NotYet => {
+                    self.deleting.push(what);
+                    continue;
+                }
+                Ended::All => {
+                    if let Err(why) = self.window.remove(store, &what) {
+                        self.outside.tell(&what.path, why);
+                    }
+                }
+                Ended::No => {}
+            }
+            changed = true;
+        }
+        changed
     }
 
     /// Ask that the selected file be opened in another program, or say that the person is done with
-    /// it there, whichever is offered.
+    /// it there, whichever its menu offers.
     fn act_outside(&mut self, store: &impl Store, does: Does) {
-        if self.outside() != Some(does) {
-            return;
-        }
-        let Some((file, Strip::About | Strip::Kept(_))) = self.window.strip() else {
+        let Some((file, Chosen::Quiet | Chosen::Kept(_))) = self.window.chosen() else {
             return;
         };
+        if !self.offers().iter().any(|item| item.does == does) {
+            return;
+        }
         let at = at(&file.path);
         match does {
             Does::CloseOutside => self.outside.close(store, &at),
@@ -224,16 +444,17 @@ impl Screen {
         self.look(store, false)
     }
 
-    /// Take away how the last transfer ended and what did not open, which a click on anything else does. That files are
-    /// being copied stays said.
+    /// Take away a menu, how the last transfer ended and what was told of files, which a click on
+    /// anything else does. That files are being copied stays said.
     fn put_away(&mut self) {
+        self.up = None;
         if !self.copying {
             self.line = None;
         }
         self.outside.put_away();
     }
 
-    /// What the panel says of a transfer.
+    /// What is said of a transfer.
     pub fn line(&self) -> Option<&Line> {
         self.line.as_ref()
     }
@@ -246,7 +467,7 @@ impl Screen {
     /// Whether a copy of what is selected can be saved out: of a file, while none are being
     /// copied.
     pub fn exports(&self) -> bool {
-        let file = self.window.strip().is_some_and(|(entry, _)| !entry.is_dir);
+        let file = self.window.chosen().is_some_and(|(entry, _)| !entry.is_dir);
         self.imports() && file
     }
 
@@ -254,20 +475,6 @@ impl Screen {
     /// back or did not, that is done with, or that is not deleted yet.
     pub fn told_of_outside(&self) -> &[Line] {
         self.outside.told()
-    }
-
-    /// Which can be done with what is selected: to open it in another program, or to be done with it
-    /// there. Neither, with a folder, in Trash, or while the person is being asked.
-    pub fn outside(&self) -> Option<Does> {
-        let (file, _) = self.window.strip()?;
-        if self.deleted.is_some() || file.is_dir {
-            return None;
-        }
-        match self.stands_outside(&file.path) {
-            Some(OutsideState::Asking) => None,
-            Some(OutsideState::Open) => Some(Does::CloseOutside),
-            _ => Some(Does::OpenOutside),
-        }
     }
 
     /// How a file stands in another program, or `None` where it was not asked for.
@@ -281,10 +488,11 @@ impl Screen {
         self.window.listings() + self.left + shown
     }
 
-    /// Read how the transfer and the files open in another program stand, what the window shows,
-    /// unless it was `just_read` and none of those changed, and what the sidebar does. Says whether any of it changed.
+    /// Read how the transfer and the files open in another program stand, delete what waited for
+    /// one to end, and read what the window shows, unless it was `just_read` and none of those
+    /// changed, and what the sidebar does. Says whether any of it changed.
     pub fn look(&mut self, store: &impl Store, just_read: bool) -> bool {
-        let news = self.hear(store) | self.outside.hear(store);
+        let news = self.hear(store) | self.outside.hear(store) | self.delete_ended(store);
         let places = PLACES.map(|place| store.is_folder(place));
         let sees_deleted = match store.deleted(None, 1) {
             Ok(_) => true,
@@ -305,7 +513,21 @@ impl Screen {
                 None => self.window.refresh(store),
             };
         }
+        self.take_down();
         changed
+    }
+
+    /// Take away a menu whose row is gone, and a list of files of which one at most is open.
+    fn take_down(&mut self) {
+        let is_there = match (&self.up, &self.deleted) {
+            (None, _) => return,
+            (Some(Up::Open), _) => self.outside.open_now().len() > 1,
+            (Some(Up::Menu(id, _)), Some(deleted)) => deleted.rows().iter().any(|f| f.id == *id),
+            (Some(Up::Menu(row, _)), None) => self.window.rows().iter().any(|e| e.path == *row),
+        };
+        if !is_there {
+            self.close();
+        }
     }
 
     /// The rows of the sidebar: what each is called, where it leads, and whether the window is

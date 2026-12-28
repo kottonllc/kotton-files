@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The buttons of the panel under the list, from left to right.
-//!
-//! They end at the panel's right edge, and go on to a second line where there is no room for one.
-//! Each is at least one shared width, and `Cancel` is the last of every question.
+//! What a row's menu offers, from the top, and the answers to a question, from left to right:
+//! `Cancel` is the first of each, and what says yes is at the right edge.
 
 use std::time::Duration;
 
-use crate::deleted::Panel;
-use crate::window::Strip;
+use kotton_sdk::fs::OutsideState;
 
 /// How long a question has been asked before it takes a yes, so that the second click of a double
 /// click never says it, wherever the buttons are.
 pub const WAIT: Duration = Duration::from_millis(500);
 
-/// What a press does to what is selected, or to the open folder.
+/// What a press does to what is selected, to the folder whose menu is up, or to the open one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Does {
     Ask,
@@ -40,51 +37,68 @@ impl Does {
     }
 }
 
+/// One item of a menu, or one button of a question.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Choice {
     pub says: &'static str,
-    /// The class that dresses it, beside `button`.
+    /// The class that dresses it, beside `item` or `button`.
     pub class: &'static str,
     pub does: Does,
+    /// Whether a line sets it apart from the item above it.
+    pub apart: bool,
 }
 
 const fn choice(says: &'static str, class: &'static str, does: Does) -> Choice {
-    Choice { says, class, does }
+    Choice {
+        says,
+        class,
+        does,
+        apart: false,
+    }
 }
 
 const CANCEL: Choice = choice("Cancel", "", Does::Cancel);
+const DELETE: Choice = choice("Delete", "risk", Does::Ask);
+const DELETE_APART: Choice = Choice {
+    apart: true,
+    ..DELETE
+};
 
-/// What can be done with the selected file, or the open folder. Whether it `exports` is
-/// [`Screen::exports`](crate::screen::Screen::exports), and what it does `outside` is
-/// [`Screen::outside`](crate::screen::Screen::outside).
-pub fn listed(strip: Strip, exports: bool, outside: Option<Does>) -> Vec<Choice> {
-    match strip {
-        Strip::About | Strip::Kept(_) => {
-            let export = exports.then_some(choice("Export", "", Does::Export));
-            let outside = outside.map(|does| match does {
-                Does::CloseOutside => choice("Done editing", "", does),
-                _ => choice("Open externally…", "", Does::OpenOutside),
-            });
-            let delete = choice("Delete", "", Does::Ask);
-            export.into_iter().chain(outside).chain([delete]).collect()
-        }
-        Strip::Asking => vec![choice("Delete", "primary", Does::Delete), CANCEL],
-        Strip::Gone => Vec::new(),
-    }
+/// The menu of a file. Whether it `exports` is [`Screen::exports`](crate::screen::Screen::exports),
+/// and `outside` is how the file stands in another program. While the person is being asked about
+/// that there is nothing to open and nothing to be done with.
+pub fn file(exports: bool, outside: Option<OutsideState>) -> Vec<Choice> {
+    let outside = match outside {
+        Some(OutsideState::Asking) => None,
+        Some(OutsideState::Open) => Some(choice("Done editing", "", Does::CloseOutside)),
+        _ => Some(choice("Open externally…", "", Does::OpenOutside)),
+    };
+    let export = exports.then_some(choice("Export…", "", Does::Export));
+    let mut menu: Vec<_> = outside.into_iter().chain(export).collect();
+    menu.push(if menu.is_empty() {
+        DELETE
+    } else {
+        DELETE_APART
+    });
+    menu
 }
 
-/// What can be done with the selected deleted file.
-pub fn deleted(panel: Panel) -> Vec<Choice> {
-    match panel {
-        Panel::About | Panel::Failed(_) => vec![
-            choice("Put back", "", Does::PutBack),
-            choice("Delete now", "", Does::Ask),
-        ],
-        Panel::Asking => vec![
-            choice("Delete for good", "destructive", Does::Delete),
-            CANCEL,
-        ],
-        Panel::Taken => vec![choice("Keep both", "primary", Does::KeepBoth), CANCEL],
-        Panel::Gone => Vec::new(),
-    }
+/// The menu of a folder.
+pub fn folder() -> Vec<Choice> {
+    vec![DELETE]
+}
+
+/// The menu of a file in Trash.
+pub fn deleted() -> Vec<Choice> {
+    vec![choice("Put back", "", Does::PutBack), DELETE_APART]
+}
+
+/// The answers to whether to delete something.
+pub fn delete() -> Vec<Choice> {
+    vec![CANCEL, choice("Delete", "destructive", Does::Delete)]
+}
+
+/// The answers to whether to put a file back beside the one that is in its place.
+pub fn keep_both() -> Vec<Choice> {
+    vec![CANCEL, choice("Keep both", "primary", Does::KeepBoth)]
 }

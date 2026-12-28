@@ -37,12 +37,12 @@ impl Kept {
     }
 }
 
-/// What the panel under the list says of the selected file.
+/// How it is with the selected file.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Panel {
-    /// What it is, `Put back` and `Delete now`.
+pub enum Picked {
+    /// Nothing is asked or said of it.
     #[default]
-    About,
+    Quiet,
     /// Whether to delete it for good.
     Asking,
     /// Something else is where it was. Whether to keep both.
@@ -80,7 +80,7 @@ pub struct Deleted {
     /// How many times the store was asked for the list.
     listings: u64,
     chosen: Option<Rc<Kept>>,
-    panel: Panel,
+    stands: Picked,
 }
 
 impl Deleted {
@@ -127,11 +127,11 @@ impl Deleted {
         self.unread = unread;
         if let Some(chosen) = &self.chosen {
             if self.files.iter().any(|file| file.id == chosen.id) {
-                if self.panel == Panel::Gone {
-                    self.panel = Panel::About;
+                if self.stands == Picked::Gone {
+                    self.stands = Picked::Quiet;
                 }
             } else if !self.unread {
-                self.panel = Panel::Gone;
+                self.stands = Picked::Gone;
             }
         }
         true
@@ -150,14 +150,14 @@ impl Deleted {
     pub fn press(&mut self, id: &str) {
         if let Some(file) = self.files.iter().find(|file| file.id == id) {
             self.chosen = Some(file.clone());
-            self.panel = Panel::About;
+            self.stands = Picked::Quiet;
         }
     }
 
     /// Put the selected file back where it was. Where that place is taken, ask whether to keep
     /// both.
     pub fn put_back(&mut self, store: &impl Store) {
-        if !matches!(self.panel, Panel::About | Panel::Failed(_)) {
+        if !matches!(self.stands, Picked::Quiet | Picked::Failed(_)) {
             return;
         }
         let Some(file) = self.chosen.clone() else {
@@ -168,21 +168,21 @@ impl Deleted {
             // It was left because its place is taken, or because it is no longer kept, and the
             // list says which.
             Ok(false) => match still_kept(store, &file.id) {
-                Ok(true) => self.panel = Panel::Taken,
+                Ok(true) => self.stands = Picked::Taken,
                 Ok(false) => {
                     self.files.retain(|f| f.id != file.id);
-                    self.panel = Panel::Gone;
+                    self.stands = Picked::Gone;
                 }
-                Err(_) => self.panel = Panel::Failed(words::NOT_PUT_BACK),
+                Err(_) => self.stands = Picked::Failed(words::NOT_PUT_BACK),
             },
-            Err(answer) => self.panel = Panel::Failed(words::not_put_back(&answer)),
+            Err(answer) => self.stands = Picked::Failed(words::not_put_back(&answer)),
         }
     }
 
     /// Answer that with yes: put the file back beside the other, under the first second name
     /// that is free.
     pub fn keep_both(&mut self, store: &impl Store) {
-        if self.panel != Panel::Taken {
+        if self.stands != Picked::Taken {
             return;
         }
         let Some(file) = self.chosen.clone() else {
@@ -193,30 +193,30 @@ impl Deleted {
                 Ok(true) => return self.lose(&file),
                 Ok(false) => {}
                 Err(answer) => {
-                    self.panel = Panel::Failed(words::not_put_back(&answer));
+                    self.stands = Picked::Failed(words::not_put_back(&answer));
                     return;
                 }
             }
         }
-        self.panel = Panel::Failed(words::NOT_PUT_BACK);
+        self.stands = Picked::Failed(words::NOT_PUT_BACK);
         self.refresh(store);
     }
 
     /// Ask whether to delete the selected file for good.
     pub fn ask(&mut self) {
-        if matches!(self.panel, Panel::About | Panel::Failed(_)) {
-            self.panel = Panel::Asking;
+        if matches!(self.stands, Picked::Quiet | Picked::Failed(_)) {
+            self.stands = Picked::Asking;
         }
     }
 
     /// Answer a question with no.
     pub fn cancel(&mut self) {
-        self.panel = Panel::About;
+        self.stands = Picked::Quiet;
     }
 
     /// Answer [`Self::ask`] with yes. Nothing is deleted that was not asked about.
     pub fn delete_now(&mut self, store: &impl Store) {
-        if self.panel != Panel::Asking {
+        if self.stands != Picked::Asking {
             return;
         }
         let Some(file) = self.chosen.clone() else {
@@ -224,7 +224,7 @@ impl Deleted {
         };
         match store.delete_now(&file.id) {
             Ok(()) => self.lose(&file),
-            Err(answer) => self.panel = Panel::Failed(words::not_deleted(&answer, false)),
+            Err(answer) => self.stands = Picked::Failed(words::not_deleted(&answer, false)),
         }
     }
 
@@ -232,7 +232,7 @@ impl Deleted {
     fn lose(&mut self, file: &Kept) {
         self.files.retain(|f| f.id != file.id);
         self.chosen = None;
-        self.panel = Panel::About;
+        self.stands = Picked::Quiet;
     }
 
     pub fn listings(&self) -> u64 {
@@ -260,8 +260,8 @@ impl Deleted {
         }
     }
 
-    /// The selected file, and what the panel says of it. With none there is no panel.
-    pub fn panel(&self) -> Option<(&Rc<Kept>, Panel)> {
-        Some((self.chosen.as_ref()?, self.panel))
+    /// The selected file, and how it is with it.
+    pub fn picked(&self) -> Option<(&Rc<Kept>, Picked)> {
+        Some((self.chosen.as_ref()?, self.stands))
     }
 }
