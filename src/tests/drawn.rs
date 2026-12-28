@@ -5,6 +5,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use kotton_sdk::_generated::kotton::app::surface::{
+    DomEvent, InputEvent, KeyEvent, ModifierFlags, PointerEvent, PointerKind,
+};
 use kotton_sdk::render::{
     commit_component, dispatch_dom_event, forget_surface, init_vdom, rerender, MutationBatch,
     SurfaceRef, SurfaceSink, WireMutation,
@@ -14,8 +17,8 @@ use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
 use crate::screen::{Go, Up};
-use crate::store::{Tree, ASKED_AFTER, CUT_SHORT, DRAWS, OUTSIDE};
-use crate::view::{launch, mutate, state, Files};
+use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, OUTSIDE};
+use crate::view::{input, launch, mutate, state, Files};
 use crate::words;
 
 /// Keeps what was drawn on it.
@@ -174,4 +177,101 @@ fn a_file_cut_short_is_asked_after_the_first_draw_and_drawn_until_the_next_click
         rerender();
         assert!(state(|s| s.foot().lines.is_empty()));
     }
+}
+
+/// Do that, and say what was asked of the store meanwhile and what was drawn.
+fn after(sheet: &Shown, event: InputEvent) -> (Vec<&'static str>, String) {
+    sheet.drawn();
+    CALLS.take();
+    input(&**sheet, event);
+    (CALLS.take(), sheet.drawn())
+}
+
+fn dom(event_type: &str, element_id: u64) -> InputEvent {
+    InputEvent::Dom(DomEvent {
+        element_id,
+        event_type: event_type.to_owned(),
+        x: 300.0,
+        y: 120.0,
+        value: None,
+    })
+}
+
+fn pointer(kind: PointerKind) -> InputEvent {
+    InputEvent::Pointer(PointerEvent {
+        kind,
+        x: 300.0,
+        y: 120.0,
+        id: 0,
+        modifiers: NONE,
+    })
+}
+
+fn escape(pressed: bool) -> InputEvent {
+    InputEvent::Key(KeyEvent {
+        pressed,
+        code: "Escape".to_owned(),
+        character: None,
+        modifiers: NONE,
+    })
+}
+
+const NONE: ModifierFlags = ModifierFlags {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    meta: false,
+};
+
+/// The row of `a.txt`, found by what a right click on it opens.
+fn row(sheet: &Shown) -> u64 {
+    let rows = sheet.hearing("contextmenu");
+    let is_it = |id: &u64| {
+        dispatch_dom_event(&**sheet, "contextmenu", *id, 300.0, 120.0);
+        let is_it = state(|s| s.menu_of("a.txt")).is_some();
+        mutate(|s| s.close());
+        rerender();
+        is_it
+    };
+    rows.into_iter().find(is_it).unwrap()
+}
+
+#[test]
+fn a_click_that_changes_no_file_is_drawn_with_nothing_read() {
+    let sheet = window(Go::Folder(String::new()));
+    let row = row(&sheet);
+    mutate(|s| s.go(&Tree, &Go::Folder(String::new())));
+    rerender();
+
+    let (read, drawn) = after(&sheet, pointer(PointerKind::Press));
+    assert!(read.is_empty() && drawn.is_empty());
+    let (read, drawn) = after(&sheet, dom("click", row));
+    assert!(read.is_empty(), "{read:?}");
+    assert!(drawn.contains("row chosen"));
+    let (read, _) = after(&sheet, pointer(PointerKind::Release));
+    assert!(read.is_empty(), "{read:?}");
+
+    let (read, drawn) = after(&sheet, dom("contextmenu", row));
+    assert!(read.is_empty(), "{read:?}");
+    assert!(drawn.contains("Open externally…"));
+    let (read, drawn) = after(&sheet, escape(true));
+    assert!(read.is_empty() && !drawn.is_empty());
+    assert!(state(|s| s.up().is_none()));
+    let (read, _) = after(&sheet, escape(false));
+    assert!(read.is_empty(), "{read:?}");
+
+    // To turn to the window reads what it shows.
+    let (read, _) = after(&sheet, InputEvent::Focus);
+    assert!(read.contains(&"list"));
+}
+
+#[test]
+fn a_double_click_on_a_file_asks_to_open_it_and_says_why_it_was_not() {
+    let sheet = window(Go::Folder(String::new()));
+    let row = row(&sheet);
+    let (read, _) = after(&sheet, dom("click", row));
+    assert!(read.is_empty(), "{read:?}");
+    let (read, drawn) = after(&sheet, dom("click", row));
+    assert_eq!(read, ["open_outside"]);
+    assert!(drawn.contains("This file couldn’t be opened externally."));
 }

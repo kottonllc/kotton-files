@@ -4,10 +4,13 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use kotton_sdk::_generated::kotton::app::surface::InputEvent;
 use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
-use kotton_sdk::render::{commit_component, init_vdom, rerender, SurfaceRef};
+use kotton_sdk::render::{
+    commit_component, init_vdom, rerender, route_input, SurfaceRef, SurfaceSink,
+};
 use kotton_sdk::state::register_rerender;
 
 use crate::choices::{Choice, Does};
@@ -38,6 +41,25 @@ pub fn launch(surface: SurfaceRef) {
     if cut_short {
         rerender();
     }
+}
+
+/// Answer something the person did. What is drawn leaves with the answer, so a click reads no more
+/// than its own result takes.
+pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
+    let mut changed = false;
+    match &event {
+        // Nothing tells an app that a folder changed, so Files looks when the person turns to it.
+        InputEvent::Focus => mutate(|screen| changed = screen.look(&Tree, false)),
+        // The kit gives no listener a key.
+        InputEvent::Key(key) if key.pressed && key.code == "Escape" => {
+            mutate(|screen| changed = screen.escape());
+        }
+        _ => {}
+    }
+    if changed {
+        rerender();
+    }
+    route_input(surface, event);
 }
 
 #[component]
@@ -255,7 +277,7 @@ fn Row(
             role: "button",
             tabindex: "0",
             title: "{name}",
-            onclick: move |_| update(|s| s.press(&Tree, &path)),
+            onclick: move |_| update(|s| s.click(&Tree, &path, Instant::now())),
             oncontextmenu: move |event| open_menu(&id, &event),
             Icon { shape }
             Name { name: name.clone() }

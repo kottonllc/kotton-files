@@ -14,7 +14,7 @@ use kotton_sdk::look;
 use crate::choices::{self, Does};
 use crate::deleted::{Deleted, Kept, Picked, TRIES};
 use crate::outside::{At, Dir, Standing};
-use crate::screen::{Go, Screen, Up};
+use crate::screen::{Go, Screen, Up, TWICE};
 use crate::window::{Body, Chosen, End, Entry, Store, Window, PAGE, STEP};
 use crate::{style, tokens, words};
 
@@ -49,6 +49,8 @@ struct Tree {
     cut_short: Cell<bool>,
     /// How many times it was asked.
     cut_short_asks: Cell<usize>,
+    /// Each call but that one, in order, by the name it has in [`Store`].
+    calls: RefCell<Vec<&'static str>>,
 }
 
 impl Tree {
@@ -88,6 +90,7 @@ fn tree(paths: &[&str]) -> Tree {
 
 impl Store for Tree {
     fn list(&self, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
+        self.calls.borrow_mut().push("list");
         self.asked.borrow_mut().push(after.map(str::to_owned));
         if let Some(why) = self.broken.get() {
             return Err(why.to_owned());
@@ -118,6 +121,7 @@ impl Store for Tree {
     }
 
     fn delete(&self, file: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("delete");
         if let Some(why) = self.broken.get() {
             return Err(why.to_owned());
         }
@@ -126,10 +130,12 @@ impl Store for Tree {
     }
 
     fn is_folder(&self, path: &str) -> bool {
+        self.calls.borrow_mut().push("is_folder");
         self.broken.get().is_none() && self.paths.borrow().contains(&format!("{path}/"))
     }
 
     fn delete_folder(&self, folder: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("delete_folder");
         if let Some(why) = self.broken.get() {
             return Err(why.to_owned());
         }
@@ -146,6 +152,7 @@ impl Store for Tree {
     }
 
     fn deleted(&self, after: Option<&str>, limit: usize) -> Result<Vec<Kept>, String> {
+        self.calls.borrow_mut().push("deleted");
         self.may()?;
         self.pages.set(self.pages.get() + 1);
         if let Some(why) = self.unlisted.get() {
@@ -169,6 +176,7 @@ impl Store for Tree {
     }
 
     fn put_back(&self, id: &str, other_name: Option<&str>) -> Result<bool, String> {
+        self.calls.borrow_mut().push("put_back");
         self.may()?;
         let mut kept = self.kept.borrow_mut();
         let Some(at) = kept.iter().position(|k| k.0 == id) else {
@@ -190,32 +198,39 @@ impl Store for Tree {
     }
 
     fn delete_now(&self, id: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("delete_now");
         self.may()?;
         self.kept.borrow_mut().retain(|k| k.0 != id);
         Ok(())
     }
 
     fn import_into(&self, folder: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("import_into");
         self.ask_transfer(format!("into {folder:?}"))
     }
 
     fn export_copy(&self, files: &[String]) -> Result<(), String> {
+        self.calls.borrow_mut().push("export_copy");
         self.ask_transfer(format!("out {files:?}"))
     }
 
     fn transfer(&self) -> Option<Transfer> {
+        self.calls.borrow_mut().push("transfer");
         self.transfer.borrow().clone()
     }
 
     fn open_outside(&self, at: &At) -> Result<(), String> {
+        self.calls.borrow_mut().push("open_outside");
         self.ask_outside(format!("open {}", at.path))
     }
 
     fn close_outside(&self, at: &At) -> Result<(), String> {
+        self.calls.borrow_mut().push("close_outside");
         self.ask_outside(format!("done {}", at.path))
     }
 
     fn outside(&self) -> Vec<Standing> {
+        self.calls.borrow_mut().push("outside");
         self.outside.borrow().clone()
     }
 
@@ -1070,7 +1085,7 @@ fn a_question_takes_a_yes_only_half_a_second_after_it_is_asked() {
             screen.act(&tree, confirms, at(early));
             assert!(asked(&screen), "{what}: the question stands");
             assert_eq!(held(&tree), before, "{what}: nothing is done");
-            // What follows each click, key and focus.
+            // What follows when the person turns to the window.
             screen.look(&tree, false);
         }
         screen.act(&tree, Does::Cancel, at(10_500));
@@ -1277,7 +1292,7 @@ fn notes() -> (Tree, Screen) {
     (tree, screen)
 }
 
-/// Click a button, and look again as the window does after a click.
+/// Click a button, and then turn to the window, which reads it all again.
 fn click(tree: &Tree, screen: &mut Screen, does: Does) {
     screen.act(tree, does, Instant::now);
     screen.look(tree, false);
@@ -2527,4 +2542,230 @@ fn a_file_cut_short_is_said_once_at_the_start() {
         assert!(lines(&screen).is_empty());
         assert_eq!(tree.cut_short_asks.get(), 1);
     }
+}
+
+/// What the store was asked while that was done, in order.
+fn calls(tree: &Tree, does: impl FnOnce()) -> Vec<&'static str> {
+    tree.calls.take();
+    does();
+    tree.calls.take()
+}
+
+#[test]
+fn each_action_reads_only_what_it_changes() {
+    let tree = tree(&["Notes/", A, B, "Notes/In/", "c.txt"]);
+    let mut screen = Screen::default();
+    let s = &mut screen;
+    let top = Go::Folder(String::new());
+    let (start, later) = (Instant::now(), Instant::now() + Duration::from_secs(1));
+    s.go(&tree, &top);
+    s.look(&tree, true);
+
+    let list = ["list"];
+    assert_eq!(calls(&tree, || s.click(&tree, "Notes", start)), list);
+    assert_eq!(calls(&tree, || s.go(&tree, &top)), list);
+    assert_eq!(calls(&tree, || s.go(&tree, &Go::Deleted)), ["deleted"]);
+    s.go(&tree, &Go::Folder("Notes".to_owned()));
+
+    let nothing = calls(&tree, || {
+        s.click(&tree, A, start);
+        s.menu(A, 0.0);
+        s.close();
+        s.menu(A, 0.0);
+        assert!(s.escape());
+        s.act(&tree, Does::Ask, || start);
+        s.act(&tree, Does::Cancel, || start);
+        s.act(&tree, Does::AskFolder, || start);
+        assert!(s.escape());
+        s.menu(A, 0.0);
+        s.act(&tree, Does::Ask, || start);
+    });
+    assert!(nothing.is_empty(), "{nothing:?}");
+    let mut act = |does| calls(&tree, || s.act(&tree, does, || later));
+    assert_eq!(act(Does::Delete), ["delete"]);
+    // One transfer is at a time, so how it stands is read first.
+    assert_eq!(act(Does::Import), ["transfer", "import_into"]);
+    assert_eq!(names(&s.window), ["In", "b.txt"]);
+
+    s.press(&tree, B);
+    let mut act = |does| calls(&tree, || s.act(&tree, does, || later));
+    assert_eq!(act(Does::Export), ["transfer", "export_copy"]);
+    assert_eq!(act(Does::OpenOutside), ["open_outside"]);
+    // The folder above it opens.
+    s.act(&tree, Does::AskFolder, || start);
+    let delete = calls(&tree, || s.act(&tree, Does::Delete, || later));
+    assert_eq!(delete, ["delete_folder", "list"]);
+
+    s.go(&tree, &Go::Deleted);
+    let id = s.deleted.as_ref().unwrap().rows()[0].id.clone();
+    s.click(&tree, &id, start);
+    let mut act = |does| calls(&tree, || s.act(&tree, does, || later));
+    assert_eq!(act(Does::PutBack), ["put_back"]);
+}
+
+#[test]
+fn a_word_from_kotton_reads_how_that_stands_and_the_list_where_files_changed() {
+    let (tree, mut screen) = notes();
+    let mut outside = |state, saves| {
+        stand_outside_quietly(&tree, &[(A, state, None)]);
+        tree.outside.borrow_mut()[0].saves = saves;
+        calls(&tree, || _ = screen.told_outside(&tree))
+    };
+    assert_eq!(outside(OutsideState::Asking, 0), ["outside"]);
+    assert_eq!(outside(OutsideState::Open, 0), ["outside"]);
+    assert_eq!(outside(OutsideState::Open, 1), ["outside", "list"]);
+    assert_eq!(outside(OutsideState::Open, 1), ["outside"]);
+    assert_eq!(outside(OutsideState::Closed, 1), ["outside", "list"]);
+    assert_eq!(screen.stands_outside(A), Some(OutsideState::Closed));
+
+    let mut transfer = |direction, state| {
+        *tree.transfer.borrow_mut() = Some(Transfer { direction, state });
+        calls(&tree, || _ = screen.told(&tree))
+    };
+    let over = || TransferState::Over(ended(1, &[]));
+    for state in [TransferState::Running(1), over()] {
+        assert_eq!(transfer(SavingOut, state), ["transfer"]);
+    }
+    assert_eq!(transfer(BringingIn, TransferState::Choosing), ["transfer"]);
+    let nothing = TransferState::Over(ended(0, &[]));
+    assert_eq!(transfer(BringingIn, nothing), ["transfer"]);
+    transfer(BringingIn, TransferState::Choosing);
+    assert_eq!(transfer(BringingIn, over()), ["transfer", "list"]);
+}
+
+#[test]
+fn a_double_click_on_a_file_asks_once_to_open_it() {
+    let (tree, mut screen) = notes();
+    let start = Instant::now();
+    let asks = || tree.outside_asks.borrow().len();
+    let mut click = |row, ms| screen.click(&tree, row, start + Duration::from_millis(ms));
+    let twice = TWICE.as_millis() as u64;
+    click(A, 0);
+    click(A, twice);
+    assert_eq!(asks(), 0, "two clicks");
+    // The second of those is the first of these.
+    click(A, 2 * twice - 1);
+    assert_eq!(*tree.outside_asks.borrow(), ["open Notes/a.txt"]);
+    for ms in 1..5 {
+        click(A, 2 * twice + ms);
+    }
+    assert_eq!(asks(), 1, "Kotton has yet to answer");
+
+    for state in [OutsideState::Asking, OutsideState::Open] {
+        stand_outside(&tree, &mut screen, &[(A, state, None)]);
+        for ms in 0..2 {
+            screen.click(&tree, A, start + Duration::from_secs(9) + 100 * TWICE * ms);
+            screen.click(&tree, A, start + Duration::from_secs(9) + 100 * TWICE * ms);
+        }
+        assert_eq!(asks(), 1, "{state:?}");
+    }
+    assert!(told(&screen).is_empty());
+}
+
+#[test]
+fn only_two_clicks_on_one_file_are_a_double_click() {
+    let tree = tree(&["Notes/", A, B, "Notes/In/"]);
+    let mut screen = Screen::default();
+    let now = Instant::now();
+    // A folder opens on the first, and what is under the pointer then is another row.
+    screen.go(&tree, &Go::Folder(String::new()));
+    screen.click(&tree, "Notes", now);
+    screen.click(&tree, A, now);
+    screen.click(&tree, B, now);
+    screen.menu(B, 0.0);
+    screen.close();
+    screen.click(&tree, B, now);
+    assert!(tree.outside_asks.borrow().is_empty());
+
+    tree.keep(A);
+    screen.go(&tree, &Go::Deleted);
+    screen.click(&tree, "id0", now);
+    screen.click(&tree, "id0", now);
+    assert!(tree.outside_asks.borrow().is_empty(), "not in Trash");
+
+    screen.go(&tree, &Go::Folder("Notes".to_owned()));
+    let refusal = "Kotton does not open this kind of file in another program";
+    tree.unasked.set(Some(refusal));
+    screen.click(&tree, B, now);
+    screen.click(&tree, B, now);
+    let why = "Kotton can’t open this kind of file externally. Export it instead.";
+    assert_eq!(told(&screen), [("b.txt", why)]);
+}
+
+#[test]
+fn a_waiting_delete_is_dropped_when_a_file_of_it_is_opened_again() {
+    use OutsideState::{Closed, Open};
+    for (file, is_deleted) in [(B, false), ("c.txt", true)] {
+        let tree = tree(&["Notes/", A, B, "c.txt"]);
+        let mut screen = Screen::default();
+        screen.go(&tree, &Go::Folder("Notes".to_owned()));
+        stand_outside(&tree, &mut screen, &[(A, Open, None)]);
+        say_yes(&tree, &mut screen, Does::AskFolder);
+        let (folder, _) = file.rsplit_once('/').unwrap_or_default();
+        screen.go(&tree, &Go::Folder(folder.to_owned()));
+        screen.press(&tree, file);
+        screen.act(&tree, Does::OpenOutside, Instant::now);
+        assert_eq!(told(&screen).is_empty(), is_deleted, "it is said");
+        stand_outside(&tree, &mut screen, &[(A, Closed, None)]);
+        assert_eq!(!tree.kept.borrow().is_empty(), is_deleted, "{file}");
+    }
+}
+
+#[test]
+fn the_sidebar_follows_what_the_window_reads() {
+    let tree = tree(&["Documents/", "Documents/a.txt", "b.txt"]);
+    let mut screen = Screen::default();
+    let top = Go::Folder(String::new());
+    let start = Instant::now();
+    screen.go(&tree, &top);
+    screen.look(&tree, true);
+    assert_eq!(sidebar(&screen).len(), 3);
+    screen.menu("Documents", 0.0);
+    say_yes(&tree, &mut screen, Does::Ask);
+    assert_eq!(sidebar(&screen).len(), 2, "it was deleted");
+
+    screen.go(&tree, &Go::Deleted);
+    screen.press(&tree, "id0");
+    screen.act(&tree, Does::PutBack, || start);
+    assert_eq!(sidebar(&screen).len(), 3, "it was put back");
+    tree.paths.borrow_mut().push("Photos/".to_owned());
+    tree.paths.borrow_mut().push("Documents/".to_owned());
+    screen.go(&tree, &top);
+    assert_eq!(sidebar(&screen).len(), 4, "another device made one");
+
+    // One that says it may not see Trash loses the way there.
+    tree.partial.set(true);
+    screen.go(&tree, &Go::Deleted);
+    assert!(screen.deleted.is_none());
+    assert_eq!(sidebar(&screen).len(), 3);
+}
+
+#[test]
+fn whether_trash_is_there_is_asked_again_only_after_an_ask_that_failed() {
+    let tree = tree(&["a.txt"]);
+    tree.unlisted.set(Some("the host could not do this"));
+    let mut screen = Screen::default();
+    let top = Go::Folder(String::new());
+    screen.go(&tree, &top);
+    screen.look(&tree, true);
+    assert_eq!(sidebar(&screen).len(), 1);
+    tree.unlisted.set(None);
+    assert_eq!(calls(&tree, || screen.go(&tree, &top)), ["deleted", "list"]);
+    assert_eq!(sidebar(&screen).len(), 2);
+    assert_eq!(calls(&tree, || screen.go(&tree, &top)), ["list"]);
+}
+
+#[test]
+fn an_import_found_over_by_the_next_ask_is_listed() {
+    let (tree, mut screen) = notes();
+    stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
+    tree.paths.borrow_mut().push(B.to_owned());
+    let state = TransferState::Over(ended(1, &[]));
+    *tree.transfer.borrow_mut() = Some(Transfer {
+        direction: BringingIn,
+        state,
+    });
+    tree.unasked.set(Some("the host could not do this"));
+    screen.act(&tree, Does::Import, Instant::now);
+    assert_eq!(names(&screen.window), ["a.txt", "b.txt"]);
 }

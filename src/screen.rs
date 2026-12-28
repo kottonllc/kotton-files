@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The whole window: the sidebar, and beside it a folder or Trash.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::outside::{At, Dir, Ended, Outside};
+use crate::outside::{At, Dir, Ended, Heard, Outside};
 use crate::window::{Chosen, Store, Window};
 use crate::words::{self, Line};
 
@@ -21,6 +21,9 @@ pub enum Go {
 
 /// The folders at the top of the tree that have a row in the sidebar while they are there.
 pub const PLACES: [&str; 2] = ["Documents", "Photos"];
+
+/// How soon after a click on a row another on the same one makes a double click.
+pub const TWICE: Duration = Duration::from_millis(500);
 
 /// What a transfer that is over is to the screen. Kotton answers with it until another begins.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,6 +82,8 @@ pub struct Screen {
     places: [bool; PLACES.len()],
     /// Whether this app may see what was deleted.
     sees_deleted: bool,
+    /// Whether the last ask about that failed, and said neither.
+    unsure: bool,
     /// What the listings of each Trash that was left add up to.
     left: u64,
     /// When the last question was asked.
@@ -91,11 +96,16 @@ pub struct Screen {
     /// The files open in another program.
     outside: Outside,
     up: Option<Up>,
+    /// The row that the last click was on, by its path, and when that was.
+    clicked: Option<(String, Instant)>,
 }
 
 impl Screen {
     pub fn go(&mut self, store: &impl Store, to: &Go) {
         self.put_away();
+        if self.unsure {
+            self.ask_deleted(store);
+        }
         self.show(store, to);
     }
 
@@ -104,6 +114,50 @@ impl Screen {
         match to {
             Go::Folder(folder) => self.window.open(store, folder),
             Go::Deleted => self.deleted = Some(Deleted::open(store)),
+        }
+        self.settle(store);
+    }
+
+    /// Take what the sidebar shows from what the window has just read, and leave Trash where this
+    /// app may no longer see it. Says whether any of it changed.
+    fn settle(&mut self, store: &impl Store) -> bool {
+        if self.deleted.as_ref().is_some_and(Deleted::is_refused) {
+            self.sees_deleted = false;
+            self.show(store, &Go::Folder(String::new()));
+            return true;
+        }
+        // What is behind Trash is as it was when the person went there.
+        if self.deleted.is_some() {
+            return false;
+        }
+        let was = self.places;
+        for (place, is_there) in PLACES.into_iter().zip(&mut self.places) {
+            *is_there = self.window.top_has(place).unwrap_or(*is_there);
+        }
+        self.places != was
+    }
+
+    /// Ask whether this app may see what was deleted.
+    fn ask_deleted(&mut self, store: &impl Store) {
+        let answer = store.deleted(None, 1);
+        let is_refused = matches!(&answer, Err(why) if words::refused(why));
+        // That it could not be asked now says nothing of whether it may be.
+        self.unsure = answer.is_err() && !is_refused;
+        if !self.unsure {
+            self.sees_deleted = !is_refused;
+        }
+    }
+
+    /// A click on a row: what [`press`](Self::press) does, and on the same file twice within
+    /// [`TWICE`] what Open externally… in its menu does.
+    pub fn click(&mut self, store: &impl Store, row: &str, now: Instant) {
+        let last = self.clicked.take();
+        self.press(store, row);
+        let is_twice = |(on, at): (String, Instant)| on == row && now.duration_since(at) < TWICE;
+        if !last.is_some_and(is_twice) {
+            self.clicked = Some((row.to_owned(), now));
+        } else if !self.outside.is_asked(&at(row)) {
+            self.act_outside(store, Does::OpenOutside);
         }
     }
 
@@ -114,6 +168,7 @@ impl Screen {
             Some(deleted) => deleted.press(row),
             None => self.window.press(store, row),
         }
+        self.settle(store);
     }
 
     /// Open the menu of a row, by its path or its deleted file's id, and select the file it is of.
@@ -277,6 +332,7 @@ impl Screen {
             Some(deleted) => deleted.more(store),
             None => self.window.more(store),
         }
+        self.settle(store);
     }
 
     /// Do what a button says, to what is selected in what the window shows or to the open folder.
@@ -293,8 +349,7 @@ impl Screen {
         match (&mut self.deleted, does) {
             (Some(deleted), Does::Ask) => deleted.ask(),
             (Some(deleted), Does::Delete) => deleted.delete_now(store),
-            (Some(deleted), Does::PutBack) => deleted.put_back(store),
-            (Some(deleted), Does::KeepBoth) => deleted.keep_both(store),
+            (Some(_), Does::PutBack | Does::KeepBoth) => self.put_back(store, does),
             (Some(deleted), Does::Cancel) => deleted.cancel(),
             (None, Does::Import) => self.ask_transfer(store, TransferDirection::BringingIn),
             (None, Does::Export) => self.ask_transfer(store, TransferDirection::SavingOut),
@@ -320,17 +375,42 @@ impl Screen {
             )
             | (None, Does::PutBack | Does::KeepBoth) => {}
         }
+        self.settle(store);
         if does.asks() {
             self.asked = Some(clock());
+        }
+    }
+
+    /// Put the selected file back. The folder at the top that it went to is there again.
+    fn put_back(&mut self, store: &impl Store, does: Does) {
+        let Some(deleted) = &mut self.deleted else {
+            return;
+        };
+        let Some(file) = deleted.picked().map(|(file, _)| file.clone()) else {
+            return;
+        };
+        match does {
+            Does::KeepBoth => deleted.keep_both(store),
+            _ => deleted.put_back(store),
+        }
+        let top = file.path.split_once('/').map(|(top, _)| top);
+        let place = PLACES.iter().position(|place| Some(*place) == top);
+        if let (None, Some(place)) = (deleted.picked(), place) {
+            self.places[place] = true;
         }
     }
 
     /// Ask for files to be brought into the open folder, or for a copy of the selected file. One
     /// transfer is at a time, and beside one that is not over nothing is asked.
     fn ask_transfer(&mut self, store: &impl Store, way: TransferDirection) {
-        self.hear(store);
-        let stands = store.transfer().map(|transfer| transfer.state);
-        if stands.is_some_and(|state| !matches!(state, TransferState::Over(_))) {
+        let now = store.transfer();
+        let is_over = |now: &Transfer| matches!(now.state, TransferState::Over(_));
+        let is_free = now.as_ref().is_none_or(is_over);
+        // An import that ended before Kotton's word of it is heard here, and the word is no news.
+        if self.hear(now) == Heard::Files {
+            self.read_again(store);
+        }
+        if !is_free {
             return;
         }
         let asked = match way {
@@ -381,8 +461,12 @@ impl Screen {
             return false;
         };
         if is_deleted {
-            if let Err(why) = self.window.remove(store, &what) {
-                self.outside.tell(&what.path, why);
+            match self.window.remove(store, &what) {
+                Ok(()) => {
+                    let place = PLACES.iter().position(|place| *place == what.path);
+                    place.into_iter().for_each(|at| self.places[at] = false);
+                }
+                Err(why) => self.outside.tell(&what.path, why),
             }
         }
         true
@@ -404,46 +488,85 @@ impl Screen {
         }
     }
 
-    /// Ask how the transfer stands, and say whether that is news.
-    fn hear(&mut self, store: &impl Store) -> bool {
-        let (line, copying, over) = match store.transfer() {
+    /// Take in how the transfer stands, and say what that changed. One that brings files in
+    /// changes the person's.
+    fn hear(&mut self, now: Option<Transfer>) -> Heard {
+        let brings = now.as_ref().is_some_and(|transfer| {
+            let some = match &transfer.state {
+                TransferState::Choosing => false,
+                TransferState::Running(_) => true,
+                TransferState::Over(end) => end.copied > 0 || end.cut_short,
+            };
+            some && transfer.direction == TransferDirection::BringingIn
+        });
+        let (line, copying, over) = match now {
             Some(Transfer { direction, state }) => match state {
                 TransferState::Choosing => (None, false, Over::News),
                 TransferState::Running(files) => {
                     (Some(words::copying(direction, files)), true, Over::News)
                 }
-                TransferState::Over(_) if self.over != Over::News => return false,
+                TransferState::Over(_) if self.over != Over::News => return Heard::Nothing,
                 TransferState::Over(end) => (words::copied(direction, &end), false, Over::Said),
             },
             // What was said of one that is over stays, and one that ran is not said to still.
             None if self.copying => (None, false, Over::News),
-            None => return false,
+            None => return Heard::Nothing,
         };
-        let news = (&line, copying, over) != (&self.line, self.copying, self.over);
+        let is_news = (&line, copying, over) != (&self.line, self.copying, self.over);
         (self.line, self.copying, self.over) = (line, copying, over);
-        news
+        match (is_news, brings) {
+            (false, _) => Heard::Nothing,
+            (true, false) => Heard::News,
+            (true, true) => Heard::Files,
+        }
     }
 
-    /// Kotton said that the transfer changed. Read how it stands, and what the window shows.
-    /// Says whether any of it changed.
+    /// Kotton said that the transfer changed. Read how it stands, and what the window shows where
+    /// files came in. Says whether any of it changed.
     pub fn told(&mut self, store: &impl Store) -> bool {
         if self.over == Over::Before {
             self.over = Over::News;
         }
-        self.look(store, false)
+        let heard = self.hear(store.transfer());
+        if heard == Heard::Files {
+            self.read_again(store);
+        }
+        heard > Heard::Nothing
     }
 
-    /// Kotton said that a file open in another program changed. Read how each stands, and what the
-    /// window shows. Says whether any of it changed.
+    /// Kotton said that a file open in another program changed. Read how each stands, delete what
+    /// waited for one to end, and read what the window shows where a save came back or a file is
+    /// closed. Says whether any of it changed.
     pub fn told_outside(&mut self, store: &impl Store) -> bool {
         self.outside.changed();
-        self.look(store, false)
+        let heard = self.outside.hear(store);
+        let listed = self.listings();
+        let is_over = self.delete_ended(store);
+        let is_listed = self.deleted.is_none() && self.listings() != listed;
+        if heard == Heard::Files && !is_listed {
+            self.read_again(store);
+        }
+        self.settle(store);
+        self.take_down();
+        is_over || heard > Heard::Nothing
+    }
+
+    /// Read again what the window shows, and say whether any of it changed.
+    fn read_again(&mut self, store: &impl Store) -> bool {
+        let changed = match &mut self.deleted {
+            Some(deleted) => deleted.refresh(store),
+            None => self.window.refresh(store),
+        };
+        let settled = self.settle(store);
+        self.take_down();
+        changed | settled
     }
 
     /// Take away a menu, how the last transfer ended and what was told of files, which a click on
     /// anything else does. That files are being copied stays said.
     fn put_away(&mut self) {
         self.up = None;
+        self.clicked = None;
         if !self.copying {
             self.line = None;
         }
@@ -488,26 +611,19 @@ impl Screen {
     /// one to end, and read what the window shows, unless it was `just_read` and none of those
     /// changed, and what the sidebar does. Says whether any of it changed.
     pub fn look(&mut self, store: &impl Store, just_read: bool) -> bool {
-        let news = self.hear(store) | self.outside.hear(store) | self.delete_ended(store);
-        let places = PLACES.map(|place| store.is_folder(place));
-        let sees_deleted = match store.deleted(None, 1) {
-            Ok(_) => true,
-            Err(answer) if words::refused(&answer) => false,
-            // That it could not be asked now says nothing of whether it may be.
-            Err(_) => self.sees_deleted,
-        };
-        let mut changed = news || (places, sees_deleted) != (self.places, self.sees_deleted);
-        self.places = places;
-        self.sees_deleted = sees_deleted;
-        if self.deleted.is_some() && !sees_deleted {
+        let transfer = self.hear(store.transfer()) > Heard::Nothing;
+        let outside = self.outside.hear(store) > Heard::Nothing;
+        let news = transfer | outside | self.delete_ended(store);
+        let was = (self.places, self.sees_deleted);
+        self.places = PLACES.map(|place| store.is_folder(place));
+        self.ask_deleted(store);
+        let mut changed = news || (self.places, self.sees_deleted) != was;
+        if self.deleted.is_some() && !self.sees_deleted {
             self.show(store, &Go::Folder(String::new()));
             return true;
         }
         if news || !just_read {
-            changed |= match &mut self.deleted {
-                Some(deleted) => deleted.refresh(store),
-                None => self.window.refresh(store),
-            };
+            changed |= self.read_again(store);
         }
         self.take_down();
         changed

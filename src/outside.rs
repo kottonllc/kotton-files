@@ -54,6 +54,28 @@ pub enum Ended {
     No,
 }
 
+/// What came of asking how something stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Heard {
+    Nothing,
+    /// It stands otherwise, and the person's files are as they were.
+    News,
+    /// It stands otherwise, and may have changed the person's files.
+    Files,
+}
+
+impl Standing {
+    /// Whether the person's files may have changed since the file stood as `before`: a save came
+    /// back, or the open ended, which brings the last one.
+    fn changed_files(&self, before: Option<&Standing>) -> bool {
+        let of = |file: &Standing| {
+            let is_over = matches!(file.state, OutsideState::Closed | OutsideState::NotRemoved);
+            (file.saves, file.kept_before, file.beside.clone(), is_over)
+        };
+        of(self) != before.map_or_else(Default::default, of)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Outside {
     files: Vec<Standing>,
@@ -67,14 +89,23 @@ pub struct Outside {
 }
 
 impl Outside {
-    /// Ask that a file be opened. Kotton asks the person, and what comes of it is told.
+    /// Ask that a file be opened. Kotton asks the person, and what comes of it is told. A delete
+    /// that waits for this file, or for its folder, is not made.
     pub fn open(&mut self, store: &impl Store, at: At) {
+        if let Some(Pending { what, .. }) = self.pending.take_if(|p| p.what.holds(&at.path)) {
+            self.tell(&what.path, words::not_ended(what.is_dir));
+        }
         match store.open_outside(&at) {
             Ok(()) => self.asked = Some(at),
             Err(answer) => {
                 self.tell(&at.path, words::not_opened(&answer));
             }
         }
+    }
+
+    /// Whether this file was asked for last, and Kotton has said nothing of it yet.
+    pub fn is_asked(&self, at: &At) -> bool {
+        self.asked.as_ref() == Some(at)
     }
 
     /// Say that the person is done with a file.
@@ -173,16 +204,20 @@ impl Outside {
         self.asked = None;
     }
 
-    /// Ask how the files stand, and say whether that is news. Each thing is said once: a
+    /// Ask how the files stand, and say what that changed. Each thing is said once: a
     /// first save, the other name an edit was saved under, a trouble, and the end.
-    pub fn hear(&mut self, store: &impl Store) -> bool {
+    pub fn hear(&mut self, store: &impl Store) -> Heard {
         let mut files = store.outside();
         files.retain(|file| Some(&file.at) != self.asked.as_ref());
         if files == self.files {
-            return false;
+            return Heard::Nothing;
         }
+        let mut heard = Heard::News;
         for file in &files {
             let before = self.files.iter().find(|before| before.at == file.at);
+            if file.changed_files(before) {
+                heard = Heard::Files;
+            }
             let name = words::last(&file.at.path);
             let mut news = Vec::new();
             if file.kept_before && !before.is_some_and(|before| before.kept_before) {
@@ -214,7 +249,7 @@ impl Outside {
             }
         }
         self.files = files;
-        true
+        heard
     }
 
     /// Ask whether a file that was open before Files started was cut short, and tell it if so. The
