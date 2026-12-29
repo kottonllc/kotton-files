@@ -101,6 +101,14 @@ impl Store for Tree {
             .collect())
     }
 
+    fn make_folder(&self, dir: Dir, folder: &str) -> Result<(), String> {
+        ask(dir, |root| root.create_dir(folder)).inspect_err(|e| {
+            if !words::taken_name(e) {
+                eprintln!("files: create-dir: {}", words::NOT_MADE);
+            }
+        })
+    }
+
     fn delete(&self, dir: Dir, file: &str) -> Result<(), String> {
         ask(dir, |root| root.delete_file(file))
             .inspect_err(|e| eprintln!("files: delete-file: {}", words::not_deleted(e, false)))

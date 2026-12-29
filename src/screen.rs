@@ -106,8 +106,12 @@ pub struct Screen {
     asked: Option<Instant>,
     /// What is said of a transfer.
     line: Option<Line>,
-    /// Why Kotton was asked for no card of a drive's.
+    /// Why Kotton was asked for no card of a drive's, or why no folder was made.
     unasked: Option<Line>,
+    /// Whether Kotton was asked for the card that makes a drive, and nothing was pressed since.
+    awaits_drive: bool,
+    /// When a folder was last asked for.
+    made: Option<Instant>,
     /// Whether files are being copied.
     copying: bool,
     over: Over,
@@ -150,14 +154,25 @@ impl Screen {
     }
 
     /// Read which drives there are and what each is, and say whether that changed. The open drive
-    /// stays open while it is there, and where it is not the first is shown.
+    /// stays open while it is there, and where it is not the first is shown. The one drive that is
+    /// new after an ask for the card that makes one is opened.
     fn read_drives(&mut self, store: &impl Store) -> bool {
         let drives = store.drives();
         if drives == self.drives {
             return false;
         }
+        let was = self.dirs();
         self.drives = drives;
         let dirs = self.dirs();
+        let mut new = dirs.iter().copied().filter(|dir| !was.contains(dir));
+        let made = match (
+            std::mem::take(&mut self.awaits_drive),
+            new.next(),
+            new.next(),
+        ) {
+            (true, Some(dir), None) => Some(dir),
+            _ => None,
+        };
         let is_there = |picker: &Picker| dirs.contains(&picker.from);
         self.picker = self.picker.take().filter(is_there);
         if let Some(picker) = &mut self.picker {
@@ -176,6 +191,9 @@ impl Screen {
         }
         if let Some(deleted) = &mut self.deleted {
             deleted.set_drives(dirs);
+        }
+        if let Some(dir) = made.filter(|dir| self.shown() != Some(*dir)) {
+            self.show(store, &Go::Drive(dir));
         }
         true
     }
@@ -306,7 +324,8 @@ impl Screen {
     /// Take away the menu or the list that is up, which a click elsewhere does.
     pub fn close(&mut self) {
         // A folder is taken up for its menu alone.
-        if self.up.take().is_some() && self.window.chosen().is_some_and(|(e, _)| e.is_dir) {
+        let was_menu = matches!(self.up.take(), Some(Up::Menu(..)));
+        if was_menu && self.window.chosen().is_some_and(|(e, _)| e.is_dir) {
             self.window.keep();
         }
     }
@@ -450,8 +469,16 @@ impl Screen {
     ///
     /// Every question is asked and answered here, and a yes before it has been asked for [`WAIT`]
     /// does nothing. The `clock` is read after the question is there, so that a slow store takes
-    /// none of that time.
+    /// none of that time. Nor does it take any of the [`TWICE`] in which another press of what makes
+    /// a folder makes none.
     pub fn act(&mut self, store: &impl Store, does: Does, clock: impl Fn() -> Instant) {
+        if does == Does::NewFolder {
+            let is_soon = |at| clock().duration_since(at) < TWICE;
+            if self.made.is_some_and(is_soon) {
+                self.made = Some(clock());
+                return;
+            }
+        }
         self.put_away();
         let waited = |asked| clock().duration_since(asked) >= WAIT;
         let has_waited = self.asked.is_some_and(waited);
@@ -463,6 +490,7 @@ impl Screen {
         match (&mut self.deleted, does) {
             (_, Does::NewDrive) => {
                 let asked = store.ask_new_drive();
+                self.awaits_drive = asked.is_ok();
                 self.unasked = asked.err().map(|_| words::no_new_drive());
             }
             (_, Does::DriveSettings) => self.ask_settings(store),
@@ -478,6 +506,13 @@ impl Screen {
             (Some(deleted), Does::PutBack) => deleted.put_back(store),
             (Some(deleted), Does::KeepBoth) => deleted.keep_both(store),
             (Some(deleted), Does::Cancel) => deleted.cancel(),
+            (None, Does::NewFolder) => {
+                if self.makes_folders() {
+                    let is_made = self.window.make_folder(store);
+                    self.unasked = (!is_made).then(words::no_new_folder);
+                    self.made = Some(clock());
+                }
+            }
             (None, Does::Import) => self.ask_transfer(store, TransferDirection::BringingIn),
             (None, Does::Export) => self.ask_transfer(store, TransferDirection::SavingOut),
             (None, Does::OpenOutside | Does::CloseOutside) => self.act_outside(store, does),
@@ -495,6 +530,7 @@ impl Screen {
             (
                 Some(_),
                 Does::AskFolder
+                | Does::NewFolder
                 | Does::Import
                 | Does::Export
                 | Does::OpenOutside
@@ -906,6 +942,7 @@ impl Screen {
             self.line = None;
         }
         self.unasked = None;
+        self.awaits_drive = false;
         self.outside.put_away();
     }
 
@@ -917,6 +954,16 @@ impl Screen {
     /// Whether files can be brought in: beside the path of a folder, while none are being copied.
     pub fn imports(&self) -> bool {
         self.deleted.is_none() && !self.drives.is_empty() && !self.copying
+    }
+
+    /// Whether a folder can be made: in the open one, where Files may write in its drive.
+    pub fn makes_folders(&self) -> bool {
+        self.deleted.is_none() && self.writes()
+    }
+
+    /// Whether a row that is selected is that for its menu or a question about it.
+    pub fn is_held(&self, row: &str) -> bool {
+        self.menu_of(row).is_some() || self.question().is_some()
     }
 
     /// Whether the open drive has settings: while its files are on show, where Kotton says that
@@ -936,7 +983,7 @@ impl Screen {
 
     /// What the Tab key goes through, in order. The compositor gives an app's window the keys and
     /// no element the focus, so Files keeps where Tab is, and only for what asks for a card, for
-    /// what stops a transfer, and for the picker while it is up.
+    /// what makes a folder, for what stops a transfer, and for the picker while it is up.
     fn stops(&self) -> Vec<Does> {
         if let Some(places) = self.places() {
             let back = places.open.is_some().then_some(Does::Back);
@@ -948,8 +995,9 @@ impl Screen {
         }
         let settings = self.has_settings().then_some(Does::DriveSettings);
         let stops = self.can_stop().then_some(Does::StopTransfer);
+        let folder = self.makes_folders().then_some(Does::NewFolder);
         let first = std::iter::once(Does::NewDrive);
-        first.chain(settings).chain(stops).collect()
+        first.chain(settings).chain(folder).chain(stops).collect()
     }
 
     /// Whether a question, a menu or the list of open files is over the stops.
@@ -981,8 +1029,15 @@ impl Screen {
         self.stop.filter(is_there)
     }
 
-    /// Take Tab off its stop, which the pointer does. Says whether it was on one.
-    pub fn leave_stop(&mut self) -> bool {
+    /// A press of the pointer, wherever it is. The card that makes a drive is gone by then. Says
+    /// whether Tab was on a stop, which the pointer takes it off.
+    pub fn pointed(&mut self) -> bool {
+        self.awaits_drive = false;
+        self.leave_stop()
+    }
+
+    /// Take Tab off its stop. Says whether it was on one.
+    fn leave_stop(&mut self) -> bool {
         self.stop.take().is_some()
     }
 

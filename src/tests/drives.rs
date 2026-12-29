@@ -465,9 +465,10 @@ fn drives_changed_adds_a_row_and_keeps_the_open_drive_open() {
     assert_eq!(screen.window.chosen().unwrap().0.path, A);
 }
 
-#[test]
-fn a_made_drive_is_a_row_and_the_window_stays() {
-    let tree = two(&["Notes/", A], &[]);
+/// Two drives of which the second is not made yet, with a file of the first selected, once New drive
+/// is pressed. The drive is given with them.
+fn new_drive_pressed() -> (Tree, Screen, Drive) {
+    let tree = two(&["Notes/", A], &["b.txt"]);
     let made = tree.drives.borrow_mut().pop().unwrap();
     let mut screen = started(&tree);
     screen.press(&tree, "Notes");
@@ -480,13 +481,74 @@ fn a_made_drive_is_a_row_and_the_window_stays() {
         "none is made yet"
     );
     assert!(screen.foot().lines.is_empty() && screen.question().is_none());
+    (tree, screen, made)
+}
 
+fn open_in(screen: &Screen) -> (Dir, &str) {
+    (screen.window.dir(), screen.window.folder())
+}
+
+#[test]
+fn the_drive_just_made_is_opened() {
+    let (tree, mut screen, made) = new_drive_pressed();
     tree.drives.borrow_mut().push(made);
-    assert!(screen.told_drives(&tree));
+    let read = calls(&tree, || assert!(screen.told_drives(&tree)));
+    assert_eq!(read, ["drives", "list", "deleted"]);
     assert_eq!(names_in(&screen), [HOME, SCRATCH, words::DELETED]);
-    let open = (screen.window.dir(), screen.window.folder());
-    assert_eq!(open, (FIRST, "Notes"));
+    assert_eq!(open_in(&screen), (SECOND, ""));
+    assert_eq!(names(&screen.window), ["b.txt"]);
+
+    // From Trash too, and where it is the first of all.
+    let (tree, mut screen, made) = new_drive_pressed();
+    screen.go(&tree, &Go::Deleted);
+    screen.act(&tree, Does::NewDrive, Instant::now);
+    tree.drives.borrow_mut().push(made);
+    screen.told_drives(&tree);
+    assert!(screen.deleted.is_none());
+    assert_eq!(open_in(&screen), (SECOND, ""));
+
+    let tree = two(&["a.txt"], &[]);
+    let made = tree.drives.take();
+    let mut screen = started(&tree);
+    screen.act(&tree, Does::NewDrive, Instant::now);
+    tree.drives.borrow_mut().push(made[0].clone());
+    let read = calls(&tree, || assert!(screen.told_drives(&tree)));
+    assert_eq!(read, ["drives", "list", "deleted"], "and is listed once");
+    assert_eq!(names(&screen.window), ["a.txt"]);
+}
+
+#[test]
+fn a_drive_made_later_moves_nothing() {
+    let stays = |tree: &Tree, screen: &mut Screen, made: Vec<Drive>| {
+        let was = screen.window.folder().to_owned();
+        tree.drives.borrow_mut().extend(made);
+        assert!(screen.told_drives(tree));
+        assert_eq!(open_in(screen), (FIRST, was.as_str()));
+    };
+    // The card is gone once anything in the window is pressed, also where nothing is.
+    let (tree, mut screen, made) = new_drive_pressed();
+    screen.pointed();
+    stays(&tree, &mut screen, vec![made]);
     assert_eq!(screen.window.chosen().unwrap().0.path, A);
+    let (tree, mut screen, made) = new_drive_pressed();
+    screen.go(&tree, &Go::Folder(String::new()));
+    stays(&tree, &mut screen, vec![made]);
+
+    // An ask that was not taken shows no card.
+    let (tree, mut screen, made) = new_drive_pressed();
+    tree.unasked
+        .set(Some("this call has asked for a drive's card already"));
+    screen.act(&tree, Does::NewDrive, Instant::now);
+    stays(&tree, &mut screen, vec![made]);
+
+    // The next change ends it, and of two that are new neither is known to be the one.
+    let (tree, mut screen, made) = new_drive_pressed();
+    tree.drives.borrow_mut()[0].facts = here("House");
+    stays(&tree, &mut screen, Vec::new());
+    stays(&tree, &mut screen, vec![made]);
+    let (tree, mut screen, made) = new_drive_pressed();
+    let other = drive(Dir(3), here("Attic"));
+    stays(&tree, &mut screen, vec![made, other]);
 }
 
 #[test]

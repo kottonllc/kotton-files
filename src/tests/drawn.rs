@@ -17,10 +17,10 @@ use kotton_sdk::fs::OutsideState;
 
 use crate::choices::{Does, WAIT};
 use crate::drives::Dir;
-use crate::screen::{Go, Up};
-use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, HELD, OUTSIDE, TAKES};
+use crate::screen::{Go, Screen, Up};
+use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, HELD, NAMED, OUTSIDE, TAKES};
 use crate::view::{input, launch, mutate, state, Files};
-use crate::words;
+use crate::{style, words};
 
 /// Keeps what was drawn on it.
 #[derive(Default)]
@@ -198,6 +198,14 @@ fn window(to: Go) -> Shown {
     init_vdom(surface.clone(), Files);
     commit_component(&surface, Files);
     sheet
+}
+
+/// The window begins again, as if nothing had been pressed.
+fn anew() {
+    mutate(|screen| {
+        *screen = Screen::default();
+        screen.look(&Tree, true);
+    });
 }
 
 #[test]
@@ -453,8 +461,8 @@ fn the_heading_says_the_drives_name_and_nothing_else() {
     HELD.set(3);
     for (n, name) in [(1, "Home"), (2, "Household")] {
         let drawn = window(Go::Drive(Dir(n))).drawn();
-        // Its row says it, and the heading.
-        assert_eq!(drawn.matches(&format!("\"{name}\"")).count(), 2, "{name}");
+        // Its row says it, and the heading, which says it too when the pointer rests on it.
+        assert_eq!(drawn.matches(&format!("\"{name}\"")).count(), 3, "{name}");
         // Who keeps a drive is on the rows of the three alone.
         assert_eq!(drawn.matches("\"Only on this computer\"").count(), 2);
         // One of these is what the row says when the pointer rests on it.
@@ -501,15 +509,13 @@ fn new_drive_asks_and_draws_no_card_of_its_own() {
     }
     assert_eq!(after(&sheet, key("a", false)).0, [""; 0]);
 
-    // Then the settings of the drive, and the first again, and back.
-    for (shift, asked) in [
-        (false, "ask_drive_settings"),
-        (false, "ask_new_drive"),
-        (true, "ask_drive_settings"),
-    ] {
-        after(&sheet, key("Tab", shift));
+    // Then the settings of the drive, New folder, and the first again, and back.
+    for asked in ["ask_drive_settings", "make_folder", "ask_new_drive"] {
+        after(&sheet, key("Tab", false));
         assert_eq!(after(&sheet, key("Enter", false)).0, [asked]);
     }
+    after(&sheet, key("Tab", true));
+    assert_eq!(state(|s| s.stop()), Some(Does::NewFolder));
     let (_, drawn) = after(&sheet, pointer(PointerKind::Press));
     assert!(!drawn.is_empty(), "the pointer takes Tab off it");
     assert!(after(&sheet, key("Enter", false)).0.is_empty());
@@ -595,6 +601,65 @@ fn drive_settings_is_drawn_left_of_import_and_not_for_a_host_or_trash() {
         }
     }
     HELD.set(1);
+}
+
+#[test]
+fn new_folder_is_drawn_beside_import_and_says_why_there_is_none() {
+    for (to, is_drawn) in [(Go::Folder(String::new()), true), (Go::Deleted, false)] {
+        let drawn = in_order(&window(to));
+        let at = |words: &str| drawn.iter().position(|says| says == words);
+        // The class of the next button is between them.
+        let import = at("Import").map(|at| at - 2);
+        assert_eq!(at("New folder"), import);
+        assert_eq!(import.is_some(), is_drawn);
+    }
+    let presses = |at: usize| {
+        anew();
+        let sheet = window(Go::Folder(String::new()));
+        let id = sheet.hearing("click").into_iter().nth(at)?;
+        let (asked, drawn) = after(&sheet, dom("click", id));
+        Some((asked == ["make_folder"]).then_some(drawn))
+    };
+    let made: Vec<String> = (0..).map_while(presses).flatten().collect();
+    // The sheet's Kotton makes none.
+    assert_eq!(made.len(), 1);
+    assert!(made[0].contains("The folder could not be made."));
+}
+
+#[test]
+fn a_folder_just_made_is_drawn_selected_and_under_its_menu_held() {
+    let sheet = window(Go::Folder(String::new()));
+    mutate(|s| s.window.pick("Notes"));
+    rerender();
+    assert!(sheet.drawn().contains("row chosen"));
+    mutate(|s| s.menu("Notes", 0.0));
+    rerender();
+    let drawn = sheet.drawn();
+    assert!(drawn.contains("row held") && !drawn.contains("row chosen"));
+}
+
+const LONG: &str = "The household’s photographs from the sea";
+
+#[test]
+fn a_long_step_of_the_path_is_cut_with_an_ellipsis() {
+    let sheet = window(Go::Folder(LONG.to_owned()));
+    let drawn = in_order(&sheet);
+    let at = drawn.iter().position(|says| says == "crumb here").unwrap();
+    let start = "The household’s photographs from th";
+    let step = ["name", "cut-name", "start", start, "…e sea", "whole", LONG];
+    assert_eq!(drawn[at + 1..][..step.len()], step);
+    assert!(style::css().contains(".words .name,.crumb .name{"));
+}
+
+#[test]
+fn a_long_drive_name_in_the_sidebar_is_cut_with_an_ellipsis() {
+    NAMED.set(Some(LONG));
+    let drawn = in_order(&window(Go::Deleted));
+    NAMED.set(None);
+    let at = drawn.iter().position(|says| says == "words").unwrap();
+    let start = "The household’s photographs from th";
+    let name = ["name", "cut-name", "start", start, "…e sea", "whole", LONG];
+    assert_eq!(drawn[at + 1..][..name.len()], name);
 }
 
 #[test]

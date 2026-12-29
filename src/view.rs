@@ -69,7 +69,7 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
             }
         }
         InputEvent::Pointer(pointer) if pointer.kind == PointerKind::Press => {
-            mutate(|screen| changed = screen.leave_stop());
+            mutate(|screen| changed = screen.pointed());
         }
         _ => {}
     }
@@ -195,7 +195,7 @@ fn SideRow(side: Side) -> Element {
             onclick: move |_| update(|s| s.go(&Tree, &to)),
             Icon { shape }
             div { class: "words",
-                div { class: "name", "{name}" }
+                Name { name, ending: words::SHORT_ENDING }
                 if let Some(says) = says {
                     div { class: "under", "{says}" }
                 }
@@ -253,8 +253,9 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
                             class: if i == last { "crumb here" } else { "crumb" },
                             role: "button",
                             tabindex: "0",
+                            title: "{name}",
                             onclick: move |_| update(|s| s.go(&Tree, &to)),
-                            "{name}"
+                            Name { name: name.clone(), ending: words::SHORT_ENDING }
                         }
                     }
                 }
@@ -266,6 +267,13 @@ fn Bar(path: Vec<(String, Go)>, deletes: bool) -> Element {
                             says: "Drive settings",
                             class: on_stop(Does::DriveSettings),
                             onclick: move |_| act(Does::DriveSettings),
+                        }
+                    }
+                    if state(|s| s.makes_folders()) {
+                        Button {
+                            says: words::NEW_FOLDER,
+                            class: on_stop(Does::NewFolder),
+                            onclick: move |_| act(Does::NewFolder),
                         }
                     }
                     if state(|s| s.imports()) {
@@ -348,10 +356,10 @@ fn Row(
     } else {
         Shape::File
     };
-    let class = match (chosen, entry.is_dir) {
-        (true, false) => "row chosen",
-        (true, true) => "row held",
-        (false, _) => "row",
+    let class = match chosen {
+        true if entry.is_dir && state(|s| s.is_held(&entry.path)) => "row held",
+        true => "row chosen",
+        false => "row",
     };
     let (path, id) = (entry.path.clone(), entry.path.clone());
     rsx! {
@@ -388,18 +396,19 @@ fn Row(
     }
 }
 
-/// The name of a file or a folder in its row. One with no room is cut in the middle, so that its
-/// ending is in view.
+/// The name of a file, a folder or a drive. One with no room is cut in the middle, so that the last
+/// `ending` characters are in view.
 ///
 /// The renderer draws no mark where words are cut, and nothing tells an app what fits. So the name
 /// is there twice, in a box one line tall: the cut one can shrink to nothing, and the whole one
 /// stands beside it where it fits. Where it does not it goes to a second line, out of sight, and
-/// the cut one has the first to itself.
+/// the cut one has the first to itself. Its start wraps at any letter for the same reason: the one
+/// that does not fit is on a line out of sight, and none is cut through.
 #[component]
-fn Name(name: String) -> Element {
+fn Name(name: String, #[props(default = words::ENDING)] ending: usize) -> Element {
     rsx! {
         div { class: "name",
-            if let Some((start, ending)) = words::halves(&name) {
+            if let Some((start, ending)) = words::halves(&name, ending) {
                 div { class: "cut-name", "aria-hidden": "true",
                     div { class: "start", "{start}" }
                     div { "…{ending}" }

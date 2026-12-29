@@ -16,6 +16,9 @@ pub const PAGE: usize = 1024;
 /// The rows drawn at first, and by each `Show more`.
 pub const STEP: usize = 200;
 
+/// The most names that a new folder is tried under.
+pub const NAMES: u32 = 100;
+
 /// The person's files, as far as Files needs them. A call names the drive it is of, but
 /// for the transfer and the files cut short, which are the app's.
 pub trait Store {
@@ -25,6 +28,8 @@ pub trait Store {
     /// The first [`PAGE`] entries of a folder, or those after one, in the order of the bytes
     /// of their names. Fewer are the last.
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
+    /// Make an empty folder. `Err("already exists")` where a file or a folder is at the path.
+    fn make_folder(&self, dir: Dir, folder: &str) -> Result<(), String>;
     fn delete(&self, dir: Dir, file: &str) -> Result<(), String>;
     /// Delete a folder and everything in it.
     fn delete_folder(&self, dir: Dir, folder: &str) -> Result<(), String>;
@@ -95,7 +100,8 @@ impl Entry {
     }
 }
 
-/// How it is with the selected file, or with the folder whose menu or question is up.
+/// How it is with the selected file, with the folder whose menu or question is up, or with the one
+/// just made.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Chosen {
     /// Nothing is asked or said of it.
@@ -157,7 +163,7 @@ pub struct Window {
     stale: bool,
     /// How many times the store was asked to list.
     listings: u64,
-    /// The selected file, or the folder whose menu or question is up.
+    /// The selected file, the folder whose menu or question is up, or the one just made.
     chosen: Option<Rc<Entry>>,
     stands: Chosen,
 }
@@ -338,6 +344,33 @@ impl Window {
             self.chosen = Some(entry.clone());
             self.stands = Chosen::Quiet;
         }
+    }
+
+    /// Make a folder in the open one under the first of its names that is free, read the open one as
+    /// far as that, and select it. Says whether it was made.
+    pub fn make_folder(&mut self, store: &impl Store) -> bool {
+        let beneath = match self.folder.as_str() {
+            "" => String::new(),
+            folder => format!("{folder}/"),
+        };
+        let mut paths = (1..=NAMES).map(|n| format!("{beneath}{}", words::new_folder(n)));
+        let made = paths.find_map(|path| match store.make_folder(self.dir, &path) {
+            Ok(()) => Some(Some(path)),
+            Err(answer) if words::taken_name(&answer) => None,
+            Err(_) => Some(None),
+        });
+        let Some(path) = made.flatten() else {
+            return false;
+        };
+        if self.after.as_ref().is_none_or(|after| *after < path) {
+            self.after = Some(path.clone());
+        }
+        self.refresh(store);
+        if let Some(at) = self.entries.iter().position(|e| e.path == path) {
+            self.drawn = self.drawn.max(at + 1);
+        }
+        self.pick(&path);
+        true
     }
 
     /// Ask whether to delete the selected file, or the folder whose menu is up.

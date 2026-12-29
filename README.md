@@ -17,11 +17,12 @@ store: its tests run against a stand-in for one.
   alone, and the window says `No drives yet.`
 - New drive, under the drives, asks Kotton for its own card to make a drive on, and Drive settings,
   beside the path in a drive that this computer keeps, for its card of that drive. Files gives
-  Kotton nothing with either and is told nothing of the card. The drive made is a row, and a new
-  name is shown, once Kotton says that the drives changed, and the window stays where it was. An ask
-  that is not taken is said at the bottom of the window. The Tab key goes between the two and the
-  Cancel of a move or a copy to another drive, and in the picker of one through all that can be
-  pressed. Enter or Space presses the one it is on.
+  Kotton nothing with either and is told nothing of the card. A new name is shown once Kotton says
+  that the drives changed. The one drive that is new at the first such word after New drive is
+  opened, unless something in the window was pressed since. A drive made in any other way is a row,
+  and the window stays where it was. An ask that is not taken is said at the bottom of the window.
+  The Tab key goes between the two, New folder and the Cancel of a move or a copy to another drive,
+  and in the picker of one through all that can be pressed. Enter or Space presses the one it is on.
 - A click on a drive opens its top folder, and its name is above the list. Where Kotton cannot say
   what a drive is, its row has the name `Drive`, and its place in the order where there are more of
   those, and nothing is said of it.
@@ -44,6 +45,11 @@ store: its tests run against a stand-in for one.
 - Delete asks once, in the middle of the window, and says that what is deleted stays in Trash for
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
+- New folder, beside Import in a drive that Files may write in, makes a folder in the open one and
+  selects it. Nothing asks for a name: it is `New folder`, or the first of `New folder (2)` to `New
+  folder (100)` that is free. Another press within half a second of the last makes none, so a double
+  click makes one. A folder that is not made is said at the bottom of the window. The list does not
+  scroll to the new row, since an app cannot scroll one.
 - Import, beside the path of any folder, opens the computer's own dialog, and the files the person
   picks there are copied into the open folder. One import or export is at a time, whichever drive it
   is of, and how it goes is said in all of them. Export… saves a copy of a file into a folder the
@@ -98,9 +104,9 @@ store: its tests run against a stand-in for one.
   click does not confirm within half a second. Cancel answers at once.
 - Trash is there only where the whole of a drive is Files' to see. Kotton answers for no less, and
   where that is so of no drive the sidebar has no such row.
-- A name is shown with every space it has. A long one is cut in the middle in its row, so that its
-  ending is in view, and the row carries the whole of it as its `title`, for a window that shows
-  one.
+- A name is shown with every space it has. A long one is cut in the middle at a letter, in its row,
+  in the path and in the sidebar, so that its ending is in view, and each carries the whole of it as
+  its `title`, for a window that shows one.
 - A long folder is drawn 200 rows at a time, with `Show more` under them, and read from the
   store at most 1024 entries at a time. The store gives a folder in the order of its names'
   bytes, so in a folder of more than 1024 entries one read later can sort above rows already
@@ -109,12 +115,13 @@ store: its tests run against a stand-in for one.
 - To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
   reads only what it changes: to open a folder lists that, to open a drive lists its top, to open
   Trash lists what was deleted in each drive, and to delete a file or put one back takes its row
-  away and lists nothing. When Kotton says that a transfer or a file open externally changed, Files
-  reads how that stands, and the list on show if an import is over, a save came back or a file was
-  closed. Kotton says that of an open file only to the start of Files that asked for it, so while
-  one from before is open, or a delete waits, each click asks how the open files stand. Kotton draws
-  nothing of an answer to a click until Files has given all of it, so a folder that is slow to list
-  shows nothing while it is read.
+  away and lists nothing. To make a folder lists the open one again, at least as far as the new row.
+  When Kotton says that a transfer or a file open externally changed, Files reads how that stands,
+  and the list on show if an import is over, a save came back or a file was closed. Kotton says that
+  of an open file only to the start of Files that asked for it, so while one from before is open, or
+  a delete waits, each click asks how the open files stand. Kotton draws nothing of an answer to a
+  click until Files has given all of it, so a folder that is slow to list shows nothing while it is
+  read.
 - A file that another device adds or deletes is listed or gone when its folder is next read: when
   the person goes to it, also by its own name in the path, on those words from Kotton, and when the
   window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and
@@ -129,8 +136,8 @@ tells an app where the person is.
 
 ## What it does not do
 
-- Make or rename a folder, rename a file, or move or copy one within its drive. The contract has no
-  rename, and an app's window has no text field.
+- Rename a folder or a file, or move or copy one within its drive. The contract has no rename, and
+  an app's window has no text field.
 - Put back or delete for good more than one file at a time.
 - Show what is in a file, or say which program one is opened in.
 - Bring in a folder, or export one, or export more than one file at a time.
@@ -138,9 +145,9 @@ tells an app where the person is.
   already copied stay, and the one in flight is not kept.
 - Make, rename or change a drive by itself.
 - Share or search.
-- Reach anything by the keyboard but New drive, Drive settings, the picker and the Cancel of a move
-  or a copy, so no menu. The compositor gives an app's
-  window the keys, and no element in it the focus.
+- Reach anything by the keyboard but New drive, Drive settings, New folder, the picker and the
+  Cancel of a move or a copy, so no menu. The compositor gives an app's window the keys, and no
+  element in it the focus.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
 - Show the dark theme under a compositor that leaves every window's `prefers-color-scheme` at
@@ -149,7 +156,7 @@ tells an app where the person is.
 ## What it may reach
 
 `manifest.toml` asks to read and write the whole of every drive of the person's, and nothing else.
-Writing is what deleting a file takes.
+Writing is what deleting a file and making a folder take.
 
 | Path | What it is |
 |---|---|

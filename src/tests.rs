@@ -3,6 +3,7 @@
 mod across;
 mod drawn;
 mod drives;
+mod folders;
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use crate::deleted::{Deleted, Kept, Picked, TRIES};
 use crate::drives::{Dir, Drive, Facts};
 use crate::outside::{is_opened_outside, At, Standing};
 use crate::screen::{Go, Screen, Up, TWICE};
-use crate::window::{Body, Chosen, End, Entry, Store, Window, PAGE, STEP};
+use crate::window::{Body, Chosen, End, Entry, Store, Window, NAMES, PAGE, STEP};
 use crate::{style, tokens, words};
 
 /// The first drive of each tree. What is kept on a [`Tree`] is of it.
@@ -188,6 +189,20 @@ impl Store for Tree {
         found.sort_by(|a, b| a.path.cmp(&b.path));
         found.truncate(PAGE);
         Ok(found)
+    }
+
+    fn make_folder(&self, dir: Dir, folder: &str) -> Result<(), String> {
+        let on = self.on("make_folder", dir);
+        if let Some(why) = on.broken.get() {
+            return Err(why.to_owned());
+        }
+        let mut paths = on.paths.borrow_mut();
+        let made = format!("{folder}/");
+        if paths.iter().any(|p| p == folder || p.starts_with(&made)) {
+            return Err("already exists".to_owned());
+        }
+        paths.push(made);
+        Ok(())
     }
 
     fn delete(&self, dir: Dir, file: &str) -> Result<(), String> {
@@ -2596,16 +2611,32 @@ fn a_question_about_a_folder_closes_when_its_row_goes() {
 #[test]
 fn a_long_name_keeps_its_ending() {
     let long = "letter to the landlord about the kitchen window.docx";
-    let halves = words::halves(long).unwrap();
+    let halves = words::halves(long, words::ENDING).unwrap();
     assert_eq!(
         halves,
         ("letter to the landlord about the kitchen w", "indow.docx")
     );
-    assert_eq!(words::halves("Letter to Zoe.docx"), None);
-    assert_eq!(words::halves(""), None);
+    assert_eq!(words::halves("Letter to Zoe.docx", words::ENDING), None);
+    assert_eq!(words::halves("", words::ENDING), None);
+    let short = words::halves("Letter to Zoe.docx", words::SHORT_ENDING);
+    assert_eq!(short, Some(("Letter to Zoe", ".docx")));
     // The limit is of characters, not bytes.
-    let (start, ending) = words::halves("写真写真写真写真写真写真写真写真写真写真.jpg").unwrap();
+    let (start, ending) = words::halves(
+        "写真写真写真写真写真写真写真写真写真写真.jpg",
+        words::ENDING,
+    )
+    .unwrap();
     assert_eq!((start.chars().count(), ending), (14, "写真写真写真.jpg"));
+    // Nor of the parts of one: an accent stays on its letter, and joined emoji stay joined.
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    for (start, ending) in [
+        ("Vacation caf", "e\u{301}.txt".to_owned()),
+        ("Trip with ", format!("{family}.jpg")),
+    ] {
+        let name = format!("{start}{ending}");
+        let halves = words::halves(&name, words::SHORT_ENDING);
+        assert_eq!(halves, Some((start, ending.as_str())));
+    }
 }
 
 #[test]
