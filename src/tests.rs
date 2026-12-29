@@ -2627,6 +2627,16 @@ fn a_long_name_keeps_its_ending() {
     )
     .unwrap();
     assert_eq!((start.chars().count(), ending), (14, "写真写真写真.jpg"));
+    // Nor of the parts of one: an accent stays on its letter, and joined emoji stay joined.
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    for (start, ending) in [
+        ("Vacation caf", "e\u{301}.txt".to_owned()),
+        ("Trip with ", format!("{family}.jpg")),
+    ] {
+        let name = format!("{start}{ending}");
+        let halves = words::halves(&name, words::SHORT_ENDING);
+        assert_eq!(halves, Some((start, ending.as_str())));
+    }
 }
 
 #[test]

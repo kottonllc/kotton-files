@@ -3,6 +3,8 @@
 
 use kotton_sdk::fs::{KeeperKind, LeftOut, LeftOutReason, TransferDirection, TransferOutcome};
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::across::Sent;
 use crate::deleted::Kept;
 use crate::drives::Facts;
@@ -353,10 +355,11 @@ pub const ENDING: usize = 10;
 pub const SHORT_ENDING: usize = 5;
 
 /// A name in two, for a place that has no room for it: a start that can be cut, and the `ending`
-/// characters that are kept. A name not much longer than those is not cut in two.
+/// characters that are kept, each as a person reads it: with its accents, and joined emoji as one.
+/// A name not much longer than those is not cut in two.
 pub fn halves(name: &str, ending: usize) -> Option<(&str, &str)> {
-    let all = name.chars().count();
-    let (at, _) = name.char_indices().nth(all.checked_sub(ending)?)?;
+    let all = name.graphemes(true).count();
+    let (at, _) = name.grapheme_indices(true).nth(all.checked_sub(ending)?)?;
     (all >= 2 * ending).then(|| name.split_at(at))
 }
 
