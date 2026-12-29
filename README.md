@@ -37,11 +37,19 @@ store: its tests run against a stand-in for one.
   externally, as Open externally… in its menu does. That is timed from when each click reaches
   Files. Of a kind that Kotton does not open externally it says so, without asking Kotton, and its
   menu has no Open externally…. Every row ends in three dots, shown on the row under the pointer and
-  on the selected one, which open a small menu of all that can be done with it: Open externally…,
-  Export…, Move to…, Copy to… and Delete for a file, the last three for a folder, Put back and
-  Delete in Trash. A right click on a row opens the same menu, where Kotton's window passes one on.
-  The menu goes over its row where there is no room under it. A click elsewhere or Escape takes it
-  away.
+  on the selected one, which open a small menu of all that can be done with it: Rename…, Open
+  externally…, Export…, Move to…, Copy to… and Delete for a file, Rename…, Move to…, Copy to… and
+  Delete for a folder, Put back and Delete in Trash. A right click on a row opens the same menu,
+  where Kotton's window passes one on. The menu goes over its row where there is no room under it. A
+  click elsewhere or Escape takes it away.
+- Rename… makes the name in the row a field that holds the whole of it, selected. It is offered in a
+  drive that Files may write in, and not for a file that is open externally or asked about, nor for a
+  folder that holds one. Enter gives the row the name that was typed, reads the folder again and
+  selects the row. Escape puts the row back as it was, and so does a click elsewhere, or the window
+  losing the keys: neither gives it the name. Enter with the name empty or as it was changes nothing.
+  Where Kotton does not take a name the row says why, under the field, until the name is changed, and
+  where the name is not why the folder is read again. One row is renamed at a time, and another menu,
+  another folder or drive, or a row that is gone ends it.
 - Delete asks once, in the middle of the window, and says that what is deleted stays in Trash for
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
@@ -115,13 +123,13 @@ store: its tests run against a stand-in for one.
 - To select a file, to open or close a menu, and to ask or cancel a question read nothing. An action
   reads only what it changes: to open a folder lists that, to open a drive lists its top, to open
   Trash lists what was deleted in each drive, and to delete a file or put one back takes its row
-  away and lists nothing. To make a folder lists the open one again, at least as far as the new row.
-  When Kotton says that a transfer or a file open externally changed, Files reads how that stands,
-  and the list on show if an import is over, a save came back or a file was closed. Kotton says that
-  of an open file only to the start of Files that asked for it, so while one from before is open, or
-  a delete waits, each click asks how the open files stand. Kotton draws nothing of an answer to a
-  click until Files has given all of it, so a folder that is slow to list shows nothing while it is
-  read.
+  away and lists nothing. To make a folder, or to rename a row, lists the open one again, at least
+  as far as the new row. When Kotton says that a transfer or a file open externally changed, Files
+  reads how that stands, and the list on show if an import is over, a save came back or a file was
+  closed. Kotton says that of an open file only to the start of Files that asked for it, so while
+  one from before is open, or a delete waits, each click asks how the open files stand. Kotton draws
+  nothing of an answer to a click until Files has given all of it, so a folder that is slow to list
+  shows nothing while it is read.
 - A file that another device adds or deletes is listed or gone when its folder is next read: when
   the person goes to it, also by its own name in the path, on those words from Kotton, and when the
   window gains focus, which Kotton does not yet tell an app. Then the rows drawn, the selection and
@@ -136,8 +144,10 @@ tells an app where the person is.
 
 ## What it does not do
 
-- Rename a folder or a file, or move or copy one within its drive. The contract has no rename, and
-  an app's window has no text field.
+- Move or copy a folder or a file within its drive.
+- Select only the part of a name before its ending as Rename… begins. A field has all of it selected.
+- Show that it is working while a name is being changed. Kotton draws nothing of an answer to a key
+  until Files has given all of it, so the field stays as it was until the row has its new name.
 - Put back or delete for good more than one file at a time.
 - Show what is in a file, or say which program one is opened in.
 - Bring in a folder, or export one, or export more than one file at a time.
@@ -145,9 +155,9 @@ tells an app where the person is.
   already copied stay, and the one in flight is not kept.
 - Make, rename or change a drive by itself.
 - Share or search.
-- Reach anything by the keyboard but New drive, Drive settings, New folder, the picker and the
-  Cancel of a move or a copy, so no menu. The compositor gives an app's window the keys, and no
-  element in it the focus.
+- Reach anything by the keyboard but New drive, Drive settings, New folder, the picker, the field of a
+  name and the Cancel of a move or a copy, so no menu. The compositor gives an app's window the keys,
+  and no element in it but a text field the focus.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
 - Show the dark theme under a compositor that leaves every window's `prefers-color-scheme` at
@@ -156,7 +166,7 @@ tells an app where the person is.
 ## What it may reach
 
 `manifest.toml` asks to read and write the whole of every drive of the person's, and nothing else.
-Writing is what deleting a file and making a folder take.
+Writing is what deleting a file, making a folder and renaming either take.
 
 | Path | What it is |
 |---|---|
@@ -168,6 +178,7 @@ Writing is what deleting a file and making a folder take.
 | `src/window.rs`, `src/deleted.rs` | a folder and Trash: what each shows, and what each click does |
 | `src/outside.rs` | the files open in another program: what Kotton says of each, and what is told of it |
 | `src/across.rs` | the picker of another drive, and what is known of what was sent to one |
+| `src/rename.rs` | the row that is being renamed, and why a name was not taken |
 | `src/choices.rs` | what each menu offers, the answers to a question, and how long one waits for a yes |
 | `src/words.rs` | sizes, dates and sentences |
 | `src/view.rs`, `src/store.rs`, `src/app.rs` | the window, the files and the exports, through the kit |

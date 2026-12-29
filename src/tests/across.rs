@@ -6,7 +6,8 @@ use super::*;
 use crate::across::Places;
 use TransferDirection::{CopyingAcross, MovingAcross};
 
-const MOVES: [&str; 5] = [
+const MOVES: [&str; 6] = [
+    "Rename…",
     "Open externally…",
     "Export…",
     "Move to…",
@@ -90,7 +91,7 @@ fn a_files_menu_offers_move_to_and_copy_to_above_delete() {
 fn a_folders_menu_offers_them_too() {
     let (tree, mut screen) = both();
     screen.go(&tree, &Go::Folder(String::new()));
-    let offers = vec!["Move to…", "Copy to…", "Delete"];
+    let offers = vec!["Rename…", "Move to…", "Copy to…", "Delete"];
     assert_eq!(menu(&mut screen, "Notes"), (offers, vec!["Delete"]));
 }
 
@@ -117,9 +118,10 @@ fn neither_is_offered_with_one_drive_or_while_a_transfer_runs() {
     let (tree, mut screen) = both();
     let running = TransferState::Running(3);
     stands(&tree, &mut screen, BringingIn, running);
-    assert_eq!(menu(&mut screen, A).0, ["Open externally…", "Delete"]);
+    let offers = ["Rename…", "Open externally…", "Delete"];
+    assert_eq!(menu(&mut screen, A).0, offers);
     screen.go(&tree, &Go::Folder(String::new()));
-    assert_eq!(menu(&mut screen, "Notes").0, ["Delete"]);
+    assert_eq!(menu(&mut screen, "Notes").0, ["Rename…", "Delete"]);
 }
 
 #[test]

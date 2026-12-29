@@ -30,6 +30,9 @@ pub trait Store {
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
     /// Make an empty folder. `Err("already exists")` where a file or a folder is at the path.
     fn make_folder(&self, dir: Dir, folder: &str) -> Result<(), String>;
+    /// Call the file or folder at `path` `name`, in the folder it is in. `Err("already exists")`
+    /// where a file or a folder has that name.
+    fn rename(&self, dir: Dir, path: &str, name: &str) -> Result<(), String>;
     fn delete(&self, dir: Dir, file: &str) -> Result<(), String>;
     /// Delete a folder and everything in it.
     fn delete_folder(&self, dir: Dir, folder: &str) -> Result<(), String>;
@@ -101,7 +104,7 @@ impl Entry {
 }
 
 /// How it is with the selected file, with the folder whose menu or question is up, or with the one
-/// just made.
+/// just made or renamed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Chosen {
     /// Nothing is asked or said of it.
@@ -163,7 +166,7 @@ pub struct Window {
     stale: bool,
     /// How many times the store was asked to list.
     listings: u64,
-    /// The selected file, the folder whose menu or question is up, or the one just made.
+    /// The selected file, the folder whose menu or question is up, or the one just made or renamed.
     chosen: Option<Rc<Entry>>,
     stands: Chosen,
 }
@@ -362,15 +365,40 @@ impl Window {
         let Some(path) = made.flatten() else {
             return false;
         };
-        if self.after.as_ref().is_none_or(|after| *after < path) {
-            self.after = Some(path.clone());
+        self.read_to(store, &path);
+        true
+    }
+
+    /// Give the row at `path` another name, read the open folder as far as that, and select the row.
+    /// Where it is refused nothing changes, and the answer is given.
+    pub fn rename(&mut self, store: &impl Store, path: &str, name: &str) -> Result<(), String> {
+        store.rename(self.dir, path, name)?;
+        let to = match above(path) {
+            "" => name.to_owned(),
+            folder => format!("{folder}/{name}"),
+        };
+        // It has that name also where the folder cannot be read now.
+        for entry in self.entries.iter_mut().filter(|e| e.path == path) {
+            Rc::make_mut(entry).path.clone_from(&to);
+        }
+        self.read_to(store, &to);
+        Ok(())
+    }
+
+    /// Read the open folder again, as far as what is at `path` now, draw it and select it.
+    fn read_to(&mut self, store: &impl Store, path: &str) {
+        if self
+            .after
+            .as_ref()
+            .is_none_or(|after| after.as_str() < path)
+        {
+            self.after = Some(path.to_owned());
         }
         self.refresh(store);
         if let Some(at) = self.entries.iter().position(|e| e.path == path) {
             self.drawn = self.drawn.max(at + 1);
         }
-        self.pick(&path);
-        true
+        self.pick(path);
     }
 
     /// Ask whether to delete the selected file, or the folder whose menu is up.

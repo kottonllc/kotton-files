@@ -2,6 +2,8 @@
 //! The lengths that are only Files'. Every colour, the text sizes and the lengths that Kotton's
 //! screens share are the kit's.
 
+use kotton_sdk::look::LIGHT;
+
 /// Below this width the time of a change gives its room to the name.
 pub const NO_WHEN: u32 = 480;
 
@@ -28,6 +30,10 @@ const LENGTHS: &[(&str, u32)] = &[
     ("mark", 16),
     ("ring", 2),
     ("radius-inner", 6),
+    ("field-height", 30),
+    ("field-pad", FIELD_PAD),
+    // What puts the first letter of the field where that of the name was.
+    ("field-out", FIELD_PAD + HAIR),
     ("item-height", ITEM),
     ("menu-width", 208),
     ("list-min", 320),
@@ -40,6 +46,9 @@ const LENGTHS: &[(&str, u32)] = &[
 /// The side of the three dots at the end of a row, and the height of one item of a menu.
 const DOTS: u32 = 28;
 const ITEM: u32 = 32;
+
+/// What is between the edge of a field and its words.
+const FIELD_PAD: u32 = 7;
 
 /// The least height of a line at the bottom of the window.
 const STRIP: u32 = 40;
@@ -61,6 +70,10 @@ const SHADES: [(&str, &str, &str); 2] = [
     ("dim", "rgba(42,36,33,.28)", "rgba(0,0,0,.5)"),
 ];
 
+/// The field that a name is typed in, alike in a light window and in a dark one: the renderer marks
+/// what is selected in it in one light blue, which dark words on white are read through.
+const FIELD: [(&str, &str); 2] = [("field", LIGHT.raised), ("field-ink", LIGHT.ink)];
+
 /// Where in its row a menu begins: under the dots, or over them where the window ends too soon
 /// below. `y` is how far down the window the pointer was, which is somewhere in the row, and the
 /// row can be up to its own height lower, so a menu can go over the dots a little early.
@@ -81,6 +94,9 @@ pub fn css() -> String {
     let mut out = String::from(":root{");
     for (name, px) in LENGTHS {
         out.push_str(&format!("--{name}:{px}px;"));
+    }
+    for (name, colour) in FIELD {
+        out.push_str(&format!("--{name}:{colour};"));
     }
     let mut dark = String::new();
     for (name, light, other) in SHADES {

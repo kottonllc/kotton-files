@@ -185,6 +185,12 @@ impl Outside {
         self.within(dir, what, is_open).next().is_some()
     }
 
+    /// Whether it is, or the person is being asked about opening it or a file in it.
+    pub fn is_open_or_asked(&self, dir: Dir, what: &Entry) -> bool {
+        let stands = |state| is_open(state) || is_asking(state);
+        self.within(dir, what, stands).next().is_some()
+    }
+
     /// Whether it cannot be deleted now: another delete waits, or the person is being asked about it
     /// or about a file in it. If so, that is told.
     pub fn is_held(&mut self, dir: Dir, what: &Entry) -> bool {

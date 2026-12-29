@@ -4,6 +4,7 @@ mod across;
 mod drawn;
 mod drives;
 mod folders;
+mod rename;
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -36,6 +37,10 @@ struct Tree {
     paths: RefCell<Vec<String>>,
     /// Answered instead, while it is set.
     broken: Cell<Option<&'static str>>,
+    /// Whether a listing alone is not answered.
+    unread: Cell<bool>,
+    /// Answered to an ask for another name, while it is set.
+    unnamed: Cell<Option<&'static str>>,
     /// The `after` of each listing asked for.
     asked: RefCell<Vec<Option<String>>>,
     /// What was deleted and is kept: an id and where it was, newest first.
@@ -166,6 +171,9 @@ impl Store for Tree {
         if let Some(why) = on.broken.get() {
             return Err(why.to_owned());
         }
+        if on.unread.get() {
+            return Err("the host could not do this".to_owned());
+        }
         let beneath = match folder {
             "" => String::new(),
             folder => format!("{folder}/"),
@@ -202,6 +210,29 @@ impl Store for Tree {
             return Err("already exists".to_owned());
         }
         paths.push(made);
+        Ok(())
+    }
+
+    fn rename(&self, dir: Dir, path: &str, name: &str) -> Result<(), String> {
+        let on = self.on("rename", dir);
+        if let Some(why) = on.unnamed.get() {
+            return Err(why.to_owned());
+        }
+        let to = match path.rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/{name}"),
+            None => name.to_owned(),
+        };
+        let mut paths = on.paths.borrow_mut();
+        let is_at = |p: &str, at: &str| {
+            let rest = p.strip_prefix(at);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if paths.iter().any(|p| is_at(p, &to)) {
+            return Err("already exists".to_owned());
+        }
+        for p in paths.iter_mut().filter(|p| is_at(p, path)) {
+            *p = format!("{to}{}", &p[path.len()..]);
+        }
         Ok(())
     }
 
@@ -1467,7 +1498,8 @@ fn a_folder_is_not_exported() {
     click(&tree, &mut screen, Does::AskFolder);
     tree.broken.set(Some("the host could not do this"));
     screen.window.delete(&tree);
-    assert_eq!(offered(&screen), ["Delete"], "of a folder that stayed");
+    let stayed = "of a folder that stayed";
+    assert_eq!(offered(&screen), ["Rename…", "Delete"], "{stayed}");
     click(&tree, &mut screen, Does::Export);
     assert!(tree.transfers.borrow().is_empty());
 }
@@ -1552,7 +1584,8 @@ fn while_files_are_copied_it_is_said_how_many_and_no_other_is_offered() {
         stands(&tree, &mut screen, way, TransferState::Running(files));
         assert_eq!(said(&screen), fine(words));
         assert!(!screen.imports());
-        assert_eq!(offered(&screen), ["Open externally…", "Delete"]);
+        let offers = ["Rename…", "Open externally…", "Delete"];
+        assert_eq!(offered(&screen), offers);
 
         // It stays said, whatever is clicked.
         click(&tree, &mut screen, Does::Import);
@@ -1869,7 +1902,7 @@ fn lines(screen: &Screen) -> Vec<String> {
 const A: &str = "Notes/a.txt";
 /// The row in Trash of the first file deleted.
 const ID0: &str = "1:id0";
-const OPENS: [&str; 3] = ["Open externally…", "Export…", "Delete"];
+const OPENS: [&str; 4] = ["Rename…", "Open externally…", "Export…", "Delete"];
 const DONE: [&str; 3] = ["Done editing", "Export…", "Delete"];
 
 #[test]
@@ -2855,10 +2888,11 @@ fn only_a_kind_that_is_opened_externally_is_offered_for_it() {
         menu(&mut screen, "a.docx"),
         (OPENS.to_vec(), delete.clone())
     );
-    let refused = vec!["Export…", "Delete"];
+    let refused = vec!["Rename…", "Export…", "Delete"];
     assert_eq!(menu(&mut screen, "script.bat"), (refused, delete.clone()));
     stands(&tree, &mut screen, BringingIn, TransferState::Running(1));
-    assert_eq!(menu(&mut screen, "script.bat"), (delete, vec![]));
+    let running = vec!["Rename…", "Delete"];
+    assert_eq!(menu(&mut screen, "script.bat"), (running, delete));
 }
 
 #[test]

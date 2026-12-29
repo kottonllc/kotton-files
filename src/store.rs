@@ -109,6 +109,12 @@ impl Store for Tree {
         })
     }
 
+    // A refusal that is about the name says it, so only that there was one is printed.
+    fn rename(&self, dir: Dir, path: &str, name: &str) -> Result<(), String> {
+        ask(dir, |root| fs::rename(root, path, name))
+            .inspect_err(|_| eprintln!("files: rename: {}", words::NOT_RENAMED))
+    }
+
     fn delete(&self, dir: Dir, file: &str) -> Result<(), String> {
         ask(dir, |root| root.delete_file(file))
             .inspect_err(|e| eprintln!("files: delete-file: {}", words::not_deleted(e, false)))
