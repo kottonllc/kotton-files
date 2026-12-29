@@ -327,13 +327,7 @@ fn the_foot_says_it_is_working_and_cancel_stops_it() {
         stands(&tree, &mut screen, way, TransferState::Running(0));
         is_working(&screen, says);
         for (left, count) in [(2, " (2 files left)"), (1, " (1 file left)")] {
-            let state = TransferState::Running(left);
-            *tree.transfer.borrow_mut() = Some(Transfer {
-                direction: way,
-                state,
-            });
-            screen.press(&tree, "c.txt");
-            assert!(screen.after_click(&tree), "a click reads how many are left");
+            stands(&tree, &mut screen, way, TransferState::Running(left));
             is_working(&screen, &format!("{says}{count}"));
         }
 
@@ -358,6 +352,49 @@ fn the_foot_says_it_is_working_and_cancel_stops_it() {
         screen.press(&tree, "c.txt");
         assert_eq!(said(&screen), None);
     }
+}
+
+/// A folder on its way to Scratch, with two files left.
+fn on_its_way() -> (Tree, Screen) {
+    let (tree, mut screen) = both();
+    screen.go(&tree, &Go::Folder(String::new()));
+    send(&tree, &mut screen, "Notes", Does::MoveTo);
+    stands(&tree, &mut screen, MovingAcross, TransferState::Running(2));
+    (tree, screen)
+}
+
+fn has_left(tree: &Tree, files: u32) {
+    *tree.transfer.borrow_mut() = Some(Transfer {
+        direction: MovingAcross,
+        state: TransferState::Running(files),
+    });
+}
+
+#[test]
+fn the_count_falls_when_kotton_says_so() {
+    let (tree, mut screen) = on_its_way();
+    let says = "Moving “Notes” to Scratch…";
+    assert_eq!(said(&screen), fine(&format!("{says} (2 files left)")));
+    has_left(&tree, 1);
+    let read = calls(&tree, || {
+        assert!(screen.told(&tree), "it is drawn");
+        assert!(!screen.told(&tree), "and once");
+    });
+    assert_eq!(read, ["transfer", "transfer"], "nothing is listed for it");
+    assert_eq!(said(&screen), fine(&format!("{says} (1 file left)")));
+}
+
+#[test]
+fn a_click_asks_nothing_of_a_transfer() {
+    let (tree, mut screen) = on_its_way();
+    let was = said(&screen);
+    has_left(&tree, 1);
+    let asked = calls(&tree, || {
+        screen.press(&tree, "c.txt");
+        assert!(!screen.after_click(&tree));
+    });
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(said(&screen), was);
 }
 
 #[test]

@@ -893,14 +893,11 @@ impl Screen {
         self.hear_outside(store, &self.dirs())
     }
 
-    /// After a click, ask what Kotton may never say: how the files open in another program stand,
-    /// and how many files of a folder are still to go to another drive. Says whether any of it
-    /// changed.
+    /// After a click, ask what Kotton may never say: how the files open in another program stand.
+    /// Says whether any of it changed.
     pub fn after_click(&mut self, store: &impl Store) -> bool {
-        let is_folder = self.sent.as_ref().is_some_and(|sent| sent.what.is_dir);
-        let counts = is_folder && self.copying && self.over != Over::Before && self.told(store);
         let untold = self.outside.untold();
-        !untold.is_empty() && self.hear_outside(store, &untold) || counts
+        !untold.is_empty() && self.hear_outside(store, &untold)
     }
 
     fn hear_outside(&mut self, store: &impl Store, ask: &[Dir]) -> bool {
