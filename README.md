@@ -63,8 +63,8 @@ store: its tests run against a stand-in for one.
   does the work, and takes a click only once what is open has been there for half a second. The
   bottom of the window says what is going where, with Cancel, and then how it ended. What moved
   leaves its row, and the window stays where it was. A folder of which some files were left out is
-  said to be so, and not to be moved. How many files of a folder are left is read at each click,
-  since Kotton says only when a transfer starts and ends.
+  said to be so, and not to be moved. How many files of a folder are left is read each time Kotton
+  says that the transfer changed, which it does as they go.
 - What Files has to say is at the bottom of the window: a line for each thing, one above another,
   which wraps where it is long. With nothing to say there is none. It says how many files are being
   copied, and then how it ended, until the next click on anything else: how many came, each that was
