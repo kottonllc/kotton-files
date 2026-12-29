@@ -119,6 +119,28 @@ pub fn taken_name(answer: &str) -> bool {
     answer == "already exists"
 }
 
+/// What Kotton answers to a name that is not one name in a folder, and to one that makes a path
+/// longer than one may be. The contract tells the two apart only by these words. They are the ones
+/// in Kotton's `core/wasm/src/sandbox/files.rs` and `PATHS_TOO_LONG` in its
+/// `core/wire/src/runner.rs`, copied here since the kit does not give them. Where Kotton says it
+/// otherwise, Files says no more than that the name could not be changed.
+const NOT_ONE_NAME: &str =
+    "permission denied: a file or a folder is called one name in the folder it is in";
+const PATHS_TOO_LONG: &str = "permission denied: a path here would be longer than one may be";
+
+/// Why something is not called `name`, from what was answered.
+pub fn not_renamed(answer: &str, name: &str) -> String {
+    match answer {
+        _ if taken_name(answer) => format!("“{name}” is already here."),
+        NOT_ONE_NAME => "That name can't be used.".to_owned(),
+        PATHS_TOO_LONG => "That name is too long.".to_owned(),
+        _ => NOT_RENAMED.to_owned(),
+    }
+}
+
+/// What is said where the name typed is not why, and the folder may be another than is on show.
+pub const NOT_RENAMED: &str = "The name could not be changed.";
+
 /// How long ago a file was deleted, both times in seconds since the Unix epoch. A day is
 /// twenty-four hours, since nothing tells an app when the person's own begins.
 pub fn deleted(at: u64, now: u64) -> String {

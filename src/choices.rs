@@ -17,6 +17,8 @@ pub const WAIT: Duration = Duration::from_millis(500);
 pub enum Does {
     Ask,
     AskFolder,
+    /// Make the name of the row a field.
+    Rename,
     /// Make a folder in the open one.
     NewFolder,
     Import,
@@ -94,12 +96,20 @@ const DELETE_APART: Choice = Choice {
     ..DELETE
 };
 
-/// The menu of a file. Whether it `exports` is [`Screen::exports`](crate::screen::Screen::exports),
+/// What makes a row's name a field, which is first in its menu.
+fn rename(renames: bool) -> Option<Choice> {
+    renames.then_some(choice("Rename…", "", Does::Rename))
+}
+
+/// The menu of a file. Whether it `renames` is
+/// [`Screen::renames`](crate::screen::Screen::renames), whether it `exports` is
+/// [`Screen::exports`](crate::screen::Screen::exports),
 /// `outside` is how the file stands in another program, and `opens` whether it is of a kind that
 /// is opened there. While the person is being asked about that there is nothing to open and nothing
 /// to be done with. `crosses` is whether there is another drive for it to go to now, and `leaves`
 /// whether it may be taken from its own. One that is open in another program is not moved.
 pub fn file(
+    renames: bool,
     exports: bool,
     outside: Option<OutsideState>,
     opens: bool,
@@ -113,7 +123,7 @@ pub fn file(
         _ => opens.then_some(choice("Open externally…", "", Does::OpenOutside)),
     };
     let export = exports.then_some(choice("Export…", "", Does::Export));
-    let menu = outside.into_iter().chain(export);
+    let menu = rename(renames).into_iter().chain(outside).chain(export);
     delete_last(menu.chain(across(crosses, moves)).collect())
 }
 
@@ -133,9 +143,10 @@ fn delete_last(mut menu: Vec<Choice>) -> Vec<Choice> {
     menu
 }
 
-/// The menu of a folder. The two are as for a file.
-pub fn folder(crosses: bool, leaves: bool) -> Vec<Choice> {
-    delete_last(across(crosses, leaves).collect())
+/// The menu of a folder. The three are as for a file.
+pub fn folder(renames: bool, crosses: bool, leaves: bool) -> Vec<Choice> {
+    let menu = rename(renames).into_iter();
+    delete_last(menu.chain(across(crosses, leaves)).collect())
 }
 
 /// The menu of a file in Trash.

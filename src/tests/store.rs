@@ -101,6 +101,11 @@ impl Store for Tree {
         no()
     }
 
+    fn rename(&self, _: Dir, _: &str, _: &str) -> Result<(), String> {
+        note("rename");
+        Err("already exists".to_owned())
+    }
+
     fn delete(&self, _: Dir, _: &str) -> Result<(), String> {
         note("delete");
         no()

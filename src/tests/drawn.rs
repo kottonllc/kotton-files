@@ -728,3 +728,74 @@ fn the_picker_is_drawn_with_nothing_asked_and_then_that_it_is_working() {
     assert_eq!(asked, ["stop_transfer"]);
     HELD.set(1);
 }
+
+/// An event of the field, with what it holds.
+fn of_field(event_type: &str, id: u64, value: Option<&str>) -> InputEvent {
+    let InputEvent::Dom(event) = dom(event_type, id) else {
+        unreachable!();
+    };
+    InputEvent::Dom(DomEvent {
+        value: value.map(str::to_owned),
+        ..event
+    })
+}
+
+#[test]
+fn a_row_being_renamed_is_a_field_that_has_the_keys() {
+    let sheet = window(Go::Folder(String::new()));
+    let begin = || {
+        mutate(|s| s.menu("a.txt", 0.0));
+        rerender();
+        sheet.drawn();
+        mutate(|s| s.act(&Tree, Does::Rename, Instant::now));
+        rerender();
+        let [blur] = sheet.hearing("blur")[..] else {
+            panic!("one field listens for it");
+        };
+        let clicks = sheet.hearing("click");
+        (blur, clicks, sheet.drawn())
+    };
+    let (id, clicks, drawn) = begin();
+    assert!(drawn.contains("row chosen renaming") && !drawn.contains("Cancel"));
+    let batch: MutationBatch = serde_json::from_str(&drawn).unwrap();
+    let set = |name: &str| {
+        let sets = batch.mutations.iter().filter_map(|m| match m {
+            WireMutation::SetAttribute {
+                id: of,
+                name: is,
+                value,
+                ..
+            } if *of == id && is == name => Some(serde_json::to_string(value).unwrap()),
+            _ => None,
+        });
+        sets.collect::<Vec<_>>()
+    };
+    assert!(set("value")[0].contains("\"a.txt\""), "{:?}", set("value"));
+    assert!(set("autofocus")[0].contains("true"));
+
+    // A click in it is not the row's, which would leave the name.
+    for click in clicks {
+        after(&sheet, dom("click", click));
+        assert!(state(|s| s.renaming().is_some()));
+    }
+    // What is typed is neither drawn back nor asked about, and no other key is the window's.
+    let (read, drawn) = after(&sheet, of_field("input", id, Some("notes")));
+    assert!(read.is_empty() && drawn.is_empty(), "{read:?} {drawn}");
+    for code in ["Tab", "ArrowUp", "ArrowDown", " "] {
+        let (read, drawn) = after(&sheet, key(code, false));
+        assert!(read.is_empty() && drawn.is_empty(), "{code}");
+    }
+    let (read, drawn) = after(&sheet, key("Enter", false));
+    assert_eq!(read, ["rename"]);
+    assert!(drawn.contains("detail refused") && drawn.contains("“notes” is already here."));
+    assert!(!drawn.contains("autofocus"), "the field stays as it is");
+    // The words go as the name changes, and `value` is still not written.
+    let (_, drawn) = after(&sheet, of_field("input", id, Some("note")));
+    assert!(!drawn.is_empty() && !drawn.contains("\"value\",") && !drawn.contains("note"));
+
+    let (read, drawn) = after(&sheet, escape(true));
+    assert!(read.is_empty() && !drawn.is_empty() && state(|s| s.renaming().is_none()));
+    let (id, ..) = begin();
+    let (read, drawn) = after(&sheet, of_field("blur", id, None));
+    assert!(read.is_empty() && !drawn.is_empty() && state(|s| s.renaming().is_none()));
+}

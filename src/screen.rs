@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The whole window: the sidebar, and beside it a folder of a drive or Trash.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
@@ -10,6 +11,7 @@ use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
 use crate::drives::{self, Dir, Drive, Facts};
 use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
+use crate::rename::Renaming;
 use crate::window::{above, Chosen, End, Entry, Store, Window};
 use crate::words::{self, Line};
 
@@ -121,6 +123,8 @@ pub struct Screen {
     sent: Option<Sent>,
     /// The picker of another drive.
     picker: Option<Picker>,
+    /// The row whose name is a field.
+    renaming: Option<Renaming>,
     /// The files open in another program.
     outside: Outside,
     up: Option<Up>,
@@ -309,8 +313,11 @@ impl Screen {
     pub fn offers(&self) -> Vec<Choice> {
         match self.window.chosen() {
             _ if self.deleted.is_some() => choices::deleted(),
-            Some((entry, _)) if entry.is_dir => choices::folder(self.crosses(), self.writes()),
+            Some((entry, _)) if entry.is_dir => {
+                choices::folder(self.renames(), self.crosses(), self.writes())
+            }
             Some((entry, _)) => choices::file(
+                self.renames(),
                 self.exports(),
                 self.stands_outside(&entry.path),
                 is_opened_outside(&entry.path),
@@ -330,8 +337,12 @@ impl Screen {
         }
     }
 
-    /// Escape answers a question with no, or takes away what is up. Says whether there was either.
+    /// Escape puts back a row that is being renamed, answers a question with no, or takes away what
+    /// is up. Says whether there was any of them.
     pub fn escape(&mut self) -> bool {
+        if self.leave_name() {
+            return true;
+        }
         if self.picker.take().is_some() {
             return true;
         }
@@ -495,6 +506,7 @@ impl Screen {
             }
             (_, Does::DriveSettings) => self.ask_settings(store),
             (_, Does::MoveTo | Does::CopyTo) => self.pick_place(does),
+            (_, Does::Rename) => self.begin_rename(),
             (_, Does::Into(row)) => self.go_into(store, row),
             (_, Does::Back) => self.go_back(store),
             (_, Does::More) => self.more(store),
@@ -541,6 +553,71 @@ impl Screen {
         self.settle(store);
         if does.asks() {
             self.asked = Some(clock());
+        }
+    }
+
+    /// Whether what is selected can be renamed: Files may write in the drive, and neither it nor a
+    /// file in it is open in another program or being asked about.
+    pub fn renames(&self) -> bool {
+        let dir = self.window.dir();
+        let is_free = |(what, _): (&Entry, _)| !self.outside.is_open_or_asked(dir, what);
+        self.writes() && self.window.chosen().is_some_and(is_free)
+    }
+
+    /// Make the name of the row whose menu it was a field.
+    fn begin_rename(&mut self) {
+        if !self.offers().iter().any(|item| item.does == Does::Rename) {
+            return;
+        }
+        let what = self.window.chosen().map(|(what, _)| self.at(&what.path));
+        self.renaming = what.map(Renaming::of);
+        self.window.keep();
+        self.leave_stop();
+    }
+
+    /// The row that is being renamed, while it is there.
+    pub fn renaming(&self) -> Option<&Renaming> {
+        self.renaming.as_ref().filter(|renaming| {
+            let is_it = |e: &Rc<Entry>| e.path == renaming.at.path;
+            self.shown() == Some(renaming.at.dir) && self.window.rows().iter().any(is_it)
+        })
+    }
+
+    /// The field of that row holds this now. Says whether what is drawn changed.
+    pub fn typed(&mut self, name: String) -> bool {
+        let renaming = self.renaming.as_mut();
+        renaming.is_some_and(|renaming| renaming.typed(name))
+    }
+
+    /// Put that row back with the name it has. Says whether there was one.
+    pub fn leave_name(&mut self) -> bool {
+        self.renaming.take().is_some()
+    }
+
+    /// Enter in the field: ask for the name that was typed, and select the row under it. A name left
+    /// empty or as it was asks for nothing. Of one that is refused, the row says why, and Enter
+    /// again within [`TWICE`] of that asks nothing, so that a key pressed twice asks once.
+    pub fn rename(&mut self, store: &impl Store, clock: impl Fn() -> Instant) {
+        let Some(renaming) = self.renaming().cloned() else {
+            return;
+        };
+        let Some(name) = renaming.new_name() else {
+            self.leave_name();
+            return;
+        };
+        if renaming.is_just_refused(clock(), TWICE) {
+            return;
+        }
+        let Err(answer) = self.window.rename(store, &renaming.at.path, name) else {
+            self.leave_name();
+            return;
+        };
+        let why = words::not_renamed(&answer, name);
+        if why == words::NOT_RENAMED {
+            self.read_again(store);
+        }
+        if let Some(renaming) = &mut self.renaming {
+            renaming.refuse(why, clock());
         }
     }
 
@@ -930,11 +1007,12 @@ impl Screen {
         changed | settled
     }
 
-    /// Take away a menu, how the last transfer ended and what was told of files, which a click on
-    /// anything else does. That files are being copied stays said.
+    /// Take away a menu, the field of a name, how the last transfer ended and what was told of files,
+    /// which a click on anything else does. That files are being copied stays said.
     fn put_away(&mut self) {
         self.up = None;
         self.clicked = None;
+        self.renaming = None;
         if !self.copying {
             self.line = None;
         }
@@ -997,9 +1075,10 @@ impl Screen {
         first.chain(settings).chain(folder).chain(stops).collect()
     }
 
-    /// Whether a question, a menu or the list of open files is over the stops.
+    /// Whether a question, a menu or the list of open files is over the stops, or the keys are a
+    /// field's.
     fn is_covered(&self) -> bool {
-        self.up.is_some() || self.question().is_some()
+        self.up.is_some() || self.question().is_some() || self.renaming().is_some()
     }
 
     /// Go to the next stop or `back` to the one before, unless something is over them. Says
@@ -1089,8 +1168,12 @@ impl Screen {
         changed
     }
 
-    /// Take away a menu whose row is gone, and a list of files of which one at most is open.
+    /// Take away a menu or a field whose row is gone, and a list of files of which one at most is
+    /// open.
     fn take_down(&mut self) {
+        if self.renaming().is_none() {
+            self.renaming = None;
+        }
         let is_there = match (&self.up, &self.deleted) {
             (None, _) => return,
             (Some(Up::Open), _) => self.outside.open_now().len() > 1,

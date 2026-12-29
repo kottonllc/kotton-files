@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use kotton_sdk::_generated::kotton::app::surface::{InputEvent, KeyEvent, PointerKind};
+use kotton_sdk::_generated::kotton::app::surface::{DomEvent, InputEvent, KeyEvent, PointerKind};
 use kotton_sdk::fs::OutsideState;
 use kotton_sdk::look::{Palette, DARK, LIGHT};
 use kotton_sdk::prelude::*;
@@ -17,6 +17,7 @@ use crate::across::Places;
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
 use crate::outside::At;
+use crate::rename::Renaming;
 use crate::screen::{Foot, Go, Question, Screen, Side, Up};
 use crate::store::{now, Tree};
 use crate::tokens;
@@ -48,7 +49,7 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
     let mut changed = false;
     // A click on nothing comes as a release.
     let is_click = match &event {
-        InputEvent::Dom(_) => true,
+        InputEvent::Dom(dom) => !is_of_field(dom),
         InputEvent::Pointer(pointer) => pointer.kind == PointerKind::Release,
         _ => false,
     };
@@ -61,6 +62,20 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
         }
         InputEvent::Key(key) if key.pressed && key.code == "Tab" => {
             mutate(|screen| changed = screen.tab(key.modifiers.shift));
+        }
+        InputEvent::Dom(dom) if dom.event_type == "input" => {
+            let name = dom.value.clone();
+            mutate(|screen| changed = name.is_some_and(|name| screen.typed(name)));
+        }
+        InputEvent::Dom(dom) if dom.event_type == "blur" => {
+            mutate(|screen| changed = screen.leave_name());
+        }
+        // The field has every key but the few that a line has no use for.
+        InputEvent::Key(key) if key.pressed && state(|s| s.renaming().is_some()) => {
+            if key.code == "Enter" && presses(key) {
+                mutate(|screen| screen.rename(&Tree, Instant::now));
+                changed = true;
+            }
         }
         InputEvent::Key(key) if key.pressed && presses(key) => {
             if let Some(does) = state(|s| s.stop()) {
@@ -84,6 +99,11 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
             rerender();
         }
     }
+}
+
+/// Whether it is what the field of a name says, which no listener is called for.
+fn is_of_field(dom: &DomEvent) -> bool {
+    matches!(dom.event_type.as_str(), "input" | "blur")
 }
 
 /// Whether a key presses what the Tab key is on. With one of these held it is a shortcut.
@@ -293,6 +313,7 @@ fn Rows() -> Element {
     let now = now();
     let (rows, end) = state(|s| (s.window.rows().to_vec(), s.window.end()));
     let chosen = state(|s| s.window.chosen().map(|(e, _)| e.path.clone()));
+    let renaming = state(|s| s.renaming().cloned());
     rsx! {
         div { class: "list", role: "list",
             for entry in rows {
@@ -300,6 +321,7 @@ fn Rows() -> Element {
                     key: "{entry.path}",
                     chosen: chosen.as_ref() == Some(&entry.path),
                     outside: state(|s| s.stands_outside(&entry.path)),
+                    renaming: renaming.clone().filter(|r| r.at.path == entry.path),
                     when: entry.modified.map(|at| words::when(at, now)).unwrap_or_default(),
                     entry: entry.clone(),
                 }
@@ -343,6 +365,7 @@ fn Row(
     when: String,
     chosen: bool,
     #[props(!optional)] outside: Option<OutsideState>,
+    #[props(!optional)] renaming: Option<Renaming>,
 ) -> Element {
     let name = entry.name().to_owned();
     // A folder's own size is not that of what is in it, so it has none here.
@@ -357,6 +380,7 @@ fn Row(
         Shape::File
     };
     let class = match chosen {
+        _ if renaming.is_some() => "row chosen renaming",
         true if entry.is_dir && state(|s| s.is_held(&entry.path)) => "row held",
         true => "row chosen",
         false => "row",
@@ -371,7 +395,11 @@ fn Row(
             onclick: move |_| update(|s| s.click(&Tree, &path, Instant::now)),
             oncontextmenu: move |event| open_menu(&id, &event),
             Icon { shape }
-            Name { name: name.clone() }
+            if let Some(renaming) = &renaming {
+                Field { was: renaming.was() }
+            } else {
+                Name { name: name.clone() }
+            }
             match outside {
                 Some(OutsideState::Asking) => rsx! {
                     div { class: "cell outside", "aria-label": words::ASKING,
@@ -392,6 +420,30 @@ fn Row(
             div { class: "cell size", "{size}" }
             div { class: "cell when", "{when}" }
             Actions { row: entry.path.clone() }
+            if let Some(why) = renaming.as_ref().and_then(Renaming::refused) {
+                div { class: "detail refused", role: "alert", "{why}" }
+            }
+        }
+    }
+}
+
+/// The name of a row as a field, which has the keys as it is drawn, with all of the name selected.
+/// What is typed in it is told as raw events, and `value` stays the name it started with: one
+/// written later could undo a key. It listens for `blur`, since Kotton tells that to no other.
+#[component]
+fn Field(was: String) -> Element {
+    rsx! {
+        // A click in it is the field's and not the row's.
+        div {
+            class: "field",
+            onclick: move |event| event.stop_propagation(),
+            oncontextmenu: move |event| event.stop_propagation(),
+            input {
+                value: "{was}",
+                autofocus: true,
+                "aria-label": "Name",
+                onblur: |_| {},
+            }
         }
     }
 }
