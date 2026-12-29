@@ -14,6 +14,7 @@ use kotton_sdk::render::{
 };
 
 use kotton_sdk::fs::OutsideState;
+use kotton_sdk::look;
 
 use crate::choices::{Does, WAIT};
 use crate::drives::Dir;
@@ -189,12 +190,17 @@ impl Drop for Shown {
 
 /// The window, drawn whole on a sheet.
 fn window(to: Go) -> Shown {
-    let sheet = Shown(Rc::default());
-    let surface: SurfaceRef = sheet.0.clone();
     mutate(|screen| {
         screen.look(&Tree, true);
         screen.go(&Tree, &to);
     });
+    as_it_is()
+}
+
+/// The window as it is now, drawn whole on a sheet.
+fn as_it_is() -> Shown {
+    let sheet = Shown(Rc::default());
+    let surface: SurfaceRef = sheet.0.clone();
     init_vdom(surface.clone(), Files);
     commit_component(&surface, Files);
     sheet
@@ -798,4 +804,50 @@ fn a_row_being_renamed_is_a_field_that_has_the_keys() {
     let (id, ..) = begin();
     let (read, drawn) = after(&sheet, of_field("blur", id, None));
     assert!(read.is_empty() && !drawn.is_empty() && state(|s| s.renaming().is_none()));
+}
+
+#[test]
+fn a_refused_name_is_said_in_the_line_of_its_row_which_stays_as_tall() {
+    /// The row that is being renamed, up to its three dots.
+    fn row() -> Vec<String> {
+        let drawn = in_order(&as_it_is());
+        let mut parts = drawn
+            .into_iter()
+            .skip_while(|says| says != "row chosen renaming");
+        let row: Vec<_> = parts.by_ref().take_while(|says| says != "dots").collect();
+        assert!(!row.is_empty() && parts.next().is_some());
+        row
+    }
+    drop(window(Go::Folder(String::new())));
+    mutate(|s| {
+        s.menu("a.txt", 0.0);
+        s.act(&Tree, Does::Rename, Instant::now);
+    });
+    let before = row();
+    let field = before.iter().position(|says| says == "field").unwrap();
+    assert!(before[field + 1..].contains(&"cell size".to_owned()));
+
+    mutate(|s| {
+        s.typed("notes".to_owned());
+        s.rename(&Tree, Instant::now);
+    });
+    let after = row();
+    // The words stand where the size and the time were, before the dots, and nothing else changed.
+    assert_eq!(after[..=field], before[..=field]);
+    let why = "“notes” is already here.";
+    let said = ["detail refused", "name", "cut-name", "start"];
+    let rest = ["“notes” is already ", "…here.", "whole", why];
+    assert_eq!(after[field + 1..], [said, rest].concat());
+
+    // Every row has the kit's one height, and one being renamed has no other, nor a second line.
+    let look = look::css();
+    let of_rows = look.split_once("\n.row{").unwrap().1;
+    let of_rows = of_rows.split_once('}').unwrap().0;
+    assert!(of_rows.contains(";height:var(--row-height);") && !of_rows.contains("wrap"));
+    let css = style::css();
+    assert!(css.contains("\n.renaming{cursor:default}\n"));
+    assert_eq!(css.matches("renaming").count(), 1);
+    assert!(css.contains("\n.refused{flex:1 1 0;min-width:0;"));
+    // The words themselves are held to one line, as a name is.
+    assert!(css.contains("\n.row .name,") && css.contains("{height:calc(1em * var(--leading));"));
 }

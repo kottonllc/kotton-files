@@ -47,9 +47,10 @@ store: its tests run against a stand-in for one.
   folder that holds one. Enter gives the row the name that was typed, reads the folder again and
   selects the row. Escape puts the row back as it was, and so does a click elsewhere, or the window
   losing the keys: neither gives it the name. Enter with the name empty or as it was changes nothing.
-  Where Kotton does not take a name the row says why, under the field, until the name is changed, and
-  where the name is not why the folder is read again. One row is renamed at a time, and another menu,
-  another folder or drive, or a row that is gone ends it.
+  Where Kotton does not take a name the row says why, beside the field and in place of the size and
+  the time, until the name is changed. It is one line, cut where it is long, and the row stays as tall
+  as any other. Where the name is not why, the folder is read again. One row is renamed at a time, and
+  another menu, another folder or drive, or a row that is gone ends it.
 - Delete asks once, in the middle of the window, and says that what is deleted stays in Trash for
   30 days. A folder goes with everything in it. An open folder has Delete folder beside its path,
   which asks the same. Escape and a click outside the question say no.
