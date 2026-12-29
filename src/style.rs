@@ -51,9 +51,8 @@ border-bottom:var(--hair) solid var(--rule)}
 padding:var(--gap) var(--pad);display:flex;flex-wrap:wrap;align-items:center;\
 gap:var(--gap-small)}
 .step{display:flex;align-items:center;gap:var(--gap-small)}
-.crumb{max-width:var(--crumb-max);padding:var(--gap-small) var(--gap);\
-border-radius:var(--radius);color:var(--quiet);cursor:pointer;\
-overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.crumb{max-width:var(--crumb-max);box-sizing:border-box;padding:var(--gap-small) var(--gap);\
+border-radius:var(--radius);color:var(--quiet);cursor:pointer}
 .crumb:hover{background:var(--hover)}
 .here{color:var(--ink);font-weight:var(--weight-strong)}
 .choices .button{min-width:var(--choice-width)}
@@ -66,12 +65,13 @@ overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .outside{display:flex;align-items:center;gap:var(--gap-small)}
 .ago,.left{width:var(--days-width)}
 .place,.from{flex:1;min-width:0;text-align:left;overflow:hidden;white-space:pre}
-.row .name,.files .name{height:calc(1em * var(--leading));display:flex;flex-wrap:wrap;\
+.row .name,.files .name,.words .name,.crumb .name{height:calc(1em * var(--leading));display:flex;flex-wrap:wrap;\
 align-content:flex-start}
 .whole{flex:9999 0 auto}
 .cut-name{flex:1 1 0;min-width:0;overflow:hidden;display:flex}
 .cut-name div{flex-shrink:0}
-.cut-name .start{flex-shrink:1;min-width:0;overflow:hidden}
+.cut-name .start{flex-shrink:1;min-width:0;height:calc(1em * var(--leading));overflow:hidden;\
+white-space:pre-wrap;word-break:break-all}
 .deleted .name{flex-grow:2}
 .more{justify-content:center;color:var(--accent);font-weight:var(--weight-strong)}
 .cut{display:flex;align-items:center;justify-content:center;gap:var(--gap-wide);\

@@ -17,6 +17,8 @@ pub const WAIT: Duration = Duration::from_millis(500);
 pub enum Does {
     Ask,
     AskFolder,
+    /// Make a folder in the open one.
+    NewFolder,
     Import,
     Export,
     OpenOutside,

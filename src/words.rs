@@ -99,6 +99,24 @@ pub fn another(name: &str, n: u32) -> String {
     }
 }
 
+/// The `n`th name that a new folder is tried under, from 1.
+pub fn new_folder(n: u32) -> String {
+    match n {
+        1 => NEW_FOLDER.to_owned(),
+        n => another(NEW_FOLDER, n),
+    }
+}
+
+/// What a new folder is called, and what makes one.
+pub const NEW_FOLDER: &str = "New folder";
+/// Why there is no new folder.
+pub const NOT_MADE: &str = "The folder could not be made.";
+
+/// Whether the answer is that a file or a folder has that name.
+pub fn taken_name(answer: &str) -> bool {
+    answer == "already exists"
+}
+
 /// How long ago a file was deleted, both times in seconds since the Unix epoch. A day is
 /// twenty-four hours, since nothing tells an app when the person's own begins.
 pub fn deleted(at: u64, now: u64) -> String {
@@ -330,14 +348,16 @@ pub fn last(path: &str) -> &str {
 }
 
 /// How many characters of a name's end a row keeps where the name does not fit.
-const ENDING: usize = 10;
+pub const ENDING: usize = 10;
+/// How many the sidebar and the path keep, which have less room.
+pub const SHORT_ENDING: usize = 5;
 
-/// A name in two, for a row that has no room for it: a start that can be cut, and the ending that
-/// is kept. A name not much longer than that ending is not cut in two.
-pub fn halves(name: &str) -> Option<(&str, &str)> {
+/// A name in two, for a place that has no room for it: a start that can be cut, and the `ending`
+/// characters that are kept. A name not much longer than those is not cut in two.
+pub fn halves(name: &str, ending: usize) -> Option<(&str, &str)> {
     let all = name.chars().count();
-    let (at, _) = name.char_indices().nth(all.checked_sub(ENDING)?)?;
-    (all >= 2 * ENDING).then(|| name.split_at(at))
+    let (at, _) = name.char_indices().nth(all.checked_sub(ending)?)?;
+    (all >= 2 * ending).then(|| name.split_at(at))
 }
 
 /// What is said of a selected file whose copy a program held after it was done with.
@@ -654,6 +674,11 @@ pub fn unasked(answer: &str, way: TransferDirection) -> Line {
 /// What is said where Kotton took no ask for a card to make a drive on.
 pub fn no_new_drive() -> Line {
     trouble("", "No drive could be made.".to_owned())
+}
+
+/// What is said where a folder is not made.
+pub fn no_new_folder() -> Line {
+    trouble("", NOT_MADE.to_owned())
 }
 
 /// What is said where Kotton took no ask for the card of a drive.

@@ -16,6 +16,8 @@ pub struct Tree;
 thread_local! {
     /// How many drives there are.
     pub static HELD: Cell<u32> = const { Cell::new(DRIVES) };
+    /// What the first is called in place of its own name.
+    pub static NAMED: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// How `a.txt` stands in another program, if it was asked for.
     pub static OUTSIDE: Cell<Option<OutsideState>> = const { Cell::new(None) };
     /// Whether an ask to open a file in another program is taken.
@@ -49,7 +51,11 @@ fn drive(n: u32) -> Drive {
         dir: Dir(n),
         label: "Drive".to_owned(),
         facts: Some(Facts {
-            name: ["Home", "Household", "Scratch"][n as usize - 1].to_owned(),
+            name: NAMED
+                .get()
+                .filter(|_| n == 1)
+                .unwrap_or(["Home", "Household", "Scratch"][n as usize - 1])
+                .to_owned(),
             kept_by: if is_here {
                 KeeperKind::ThisDevice
             } else {
@@ -88,6 +94,11 @@ impl Store for Tree {
             deleted: 0,
             expires: 0,
         }])
+    }
+
+    fn make_folder(&self, _: Dir, _: &str) -> Result<(), String> {
+        note("make_folder");
+        no()
     }
 
     fn delete(&self, _: Dir, _: &str) -> Result<(), String> {
