@@ -78,16 +78,15 @@ white-space:pre-wrap;word-break:break-all}
 padding:var(--gap-wide);color:var(--quiet)}
 .row{position:relative}
 .held,.held:hover{background:var(--hover)}
-.renaming{height:auto;min-height:var(--row-height);flex-wrap:wrap;gap:0 var(--gap-wide);\
-cursor:default}
+.renaming{cursor:default}
 .field{flex:1 1 0;min-width:0;height:var(--row-height);display:flex;align-items:center;\
 margin-left:calc(0px - var(--field-out))}
 .field input{flex:1;min-width:0;width:100%;box-sizing:border-box;height:var(--field-height);\
 padding:0 var(--field-pad);border:var(--hair) solid var(--accent);\
 border-radius:var(--radius-inner);background:var(--field);color:var(--field-ink);\
 font-family:var(--face);font-size:var(--text);outline:none}
-.refused{flex:0 0 100%;box-sizing:border-box;padding:0 0 var(--gap) calc(var(--icon) + var(--gap-wide));\
-overflow-wrap:anywhere;white-space:pre-wrap}
+.refused{flex:1 1 0;min-width:0;display:flex;\
+max-width:calc(var(--size-width) + var(--gap-wide) + var(--when-width))}
 .dots{flex-shrink:0;width:var(--dots);height:var(--dots);display:flex;align-items:center;\
 justify-content:center;border-radius:var(--radius-inner);opacity:0}
 .row:hover .dots,.chosen .dots,.held .dots,.dots:focus-visible{opacity:1}

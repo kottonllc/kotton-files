@@ -417,12 +417,16 @@ fn Row(
                 },
                 _ => rsx! {},
             }
-            div { class: "cell size", "{size}" }
-            div { class: "cell when", "{when}" }
-            Actions { row: entry.path.clone() }
+            // In place of the size and the time, so that the row is as tall as it was.
             if let Some(why) = renaming.as_ref().and_then(Renaming::refused) {
-                div { class: "detail refused", role: "alert", "{why}" }
+                div { class: "detail refused", role: "alert", title: "{why}",
+                    Name { name: "{why}", ending: words::SHORT_ENDING }
+                }
+            } else {
+                div { class: "cell size", "{size}" }
+                div { class: "cell when", "{when}" }
             }
+            Actions { row: entry.path.clone() }
         }
     }
 }
@@ -448,8 +452,8 @@ fn Field(was: String) -> Element {
     }
 }
 
-/// The name of a file, a folder or a drive. One with no room is cut in the middle, so that the last
-/// `ending` characters are in view.
+/// The name of a file, a folder or a drive, or why a row has no new one. One with no
+/// room is cut in the middle, so that the last `ending` characters are in view.
 ///
 /// The renderer draws no mark where words are cut, and nothing tells an app what fits. So the name
 /// is there twice, in a box one line tall: the cut one can shrink to nothing, and the whole one
