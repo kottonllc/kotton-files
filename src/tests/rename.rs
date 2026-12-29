@@ -183,6 +183,16 @@ fn a_name_left_as_it_was_changes_nothing() {
 }
 
 #[test]
+fn a_name_of_only_spaces_asks_nothing() {
+    let (tree, mut screen) = notes();
+    let now = Instant::now();
+    begin(&tree, &mut screen, A);
+    assert!(enter(&tree, &mut screen, "   ", now).is_empty());
+    assert_eq!(field(&screen), None);
+    assert_eq!(selected(&screen), Some((A, Chosen::Quiet)));
+}
+
+#[test]
 fn a_refusal_goes_when_the_name_is_typed_again() {
     let could_not = "The name could not be changed.";
     for (answer, says, reads) in [

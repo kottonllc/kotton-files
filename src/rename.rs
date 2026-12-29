@@ -34,7 +34,7 @@ impl Renaming {
 
     /// The name to ask for, where that is another.
     pub fn new_name(&self) -> Option<&str> {
-        let is_new = !self.name.is_empty() && self.name != self.was();
+        let is_new = !self.name.trim().is_empty() && self.name != self.was();
         is_new.then_some(&*self.name)
     }
 
