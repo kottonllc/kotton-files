@@ -24,9 +24,9 @@ store: its tests run against a stand-in for one.
   answer that is slow holds the window back. An ask that is not taken says nothing, and the row
   stays.
 - New drive, under the drives, asks Kotton for its own card to make a drive on, and Drive settings,
-  beside the path in a drive that this computer keeps, for its card of that drive. Files gives
-  Kotton nothing with either and is told nothing of the card. A new name is shown once Kotton says
-  that the drives changed. The one drive that is new at the first such word after New drive is
+  beside the path in a drive, whether this computer or a host keeps it, for its card of that drive,
+  which is where a drive that a host keeps is ejected. Files gives Kotton nothing with either and is
+  told nothing of the card. A new name is shown once Kotton says that the drives changed. The one drive that is new at the first such word after New drive is
   opened, unless something in the window was pressed since. A drive made in any other way is a row,
   and the window stays where it was. An ask that is not taken is said at the bottom of the window.
   The Tab key goes between the drives that are not added, those two, New folder and the Cancel of a

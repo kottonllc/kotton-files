@@ -639,7 +639,30 @@ fn drive_settings_is_offered_for_a_drive_this_computer_keeps() {
 }
 
 #[test]
-fn a_drive_a_host_keeps_offers_no_settings() {
+fn drive_settings_is_offered_for_a_drive_a_host_keeps() {
+    let tree = two(&["a.txt"], &[]);
+    let mut screen = started(&tree);
+    for kept_by in [KeeperKind::OwnComputer, KeeperKind::Host] {
+        tree.drives.borrow_mut()[0].facts = Some(facts(kept_by, Some("Attic")));
+        screen.look(&tree, false);
+        assert!(screen.has_settings());
+        let settings = Does::DriveSettings;
+        let asked = calls(&tree, || screen.act(&tree, settings, Instant::now));
+        assert_eq!(asked, ["ask_drive_settings"]);
+        assert!(screen.foot().lines.is_empty() && screen.question().is_none());
+    }
+
+    // Ejected on Kotton's card, it is no longer among the drives, and waits.
+    tree.drives.borrow_mut().remove(0);
+    tree.waiting.borrow_mut().push(photos());
+    assert!(screen.told_drives(&tree));
+    assert_eq!(names_in(&screen), [SCRATCH, words::DELETED]);
+    assert_eq!(open_in(&screen), (SECOND, ""));
+    assert_eq!(screen.waiting(), [photos()]);
+}
+
+#[test]
+fn a_drive_kotton_cannot_describe_and_trash_offer_no_settings() {
     let tree = two(&["a.txt"], &[]);
     let mut screen = started(&tree);
     let none = |screen: &mut Screen| {
@@ -647,12 +670,7 @@ fn a_drive_a_host_keeps_offers_no_settings() {
         let act = |s: &mut Screen| s.act(&tree, Does::DriveSettings, Instant::now);
         assert!(calls(&tree, || act(screen)).is_empty());
     };
-    for kept_by in [KeeperKind::OwnComputer, KeeperKind::Host] {
-        tree.drives.borrow_mut()[0].facts = Some(facts(kept_by, Some("Attic")));
-        screen.look(&tree, false);
-        none(&mut screen);
-    }
-    // Nor one that Kotton cannot describe, nor Trash, also over a drive that has them.
+    // Nor has Trash any over a drive that has them.
     tree.drives.borrow_mut()[0].facts = None;
     screen.look(&tree, false);
     none(&mut screen);

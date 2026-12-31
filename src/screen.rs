@@ -9,7 +9,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 use crate::across::{Picker, Places, Sent};
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::drives::{self, Dir, Drive, Facts, Waiting};
+use crate::drives::{self, Dir, Drive, Waiting};
 use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
 use crate::rename::Renaming;
 use crate::window::{above, Chosen, End, Entry, Store, Window};
@@ -1059,12 +1059,11 @@ impl Screen {
         self.menu_of(row).is_some() || self.question().is_some()
     }
 
-    /// Whether the open drive has settings: while its files are on show, where Kotton says that
-    /// this device keeps it.
+    /// Whether the open drive has settings: while its files are on show, where Kotton says what
+    /// it is, whoever keeps it.
     pub fn has_settings(&self) -> bool {
         let open = self.drives.iter().find(|d| Some(d.dir) == self.shown());
-        let facts = open.and_then(|drive| drive.facts.as_ref());
-        facts.is_some_and(Facts::is_here)
+        open.is_some_and(|drive| drive.facts.is_some())
     }
 
     fn ask_settings(&mut self, store: &impl Store) {

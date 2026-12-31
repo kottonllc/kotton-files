@@ -664,11 +664,11 @@ fn a_press_on_a_drive_that_waits_asks_for_its_card_and_draws_nothing_of_it() {
 }
 
 #[test]
-fn drive_settings_is_drawn_left_of_import_and_not_for_a_host_or_trash() {
+fn drive_settings_is_drawn_left_of_import_for_any_drive_and_not_for_trash() {
     HELD.set(3);
     for (to, is_drawn) in [
         (Go::Drive(Dir(1)), true),
-        (Go::Drive(Dir(2)), false),
+        (Go::Drive(Dir(2)), true),
         (Go::Deleted, false),
     ] {
         let drawn = in_order(&window(to.clone()));
