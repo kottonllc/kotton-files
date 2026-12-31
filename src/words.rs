@@ -10,7 +10,7 @@ use crate::deleted::Kept;
 use crate::drives::Facts;
 use crate::outside::At;
 
-/// All that the window says where the person has no drive.
+/// All that the window says where the person has no drive, added or not.
 pub const NO_DRIVES: &str = "No drives yet.";
 pub const EMPTY: &str = "Nothing here yet.";
 /// What the screen of deleted files is called.

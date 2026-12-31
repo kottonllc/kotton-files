@@ -13,8 +13,8 @@ store: its tests run against a stand-in for one.
 - A sidebar has a row for each of the person's drives, in the order Kotton gives them, and one for
   Trash, and marks where the person is. Under a drive's name is where it is: `Only on this
   computer`, or `Hosted by` the name of the computer that hosts it. A window at most 560 pixels wide
-  has the sidebar along its top, with the names alone. With no drive there are New drive and Trash
-  alone, and the window says `No drives yet.`
+  has the sidebar along its top, with the names alone. With no drive added there are the drives that
+  wait, New drive and Trash, and where none waits the window says `No drives yet.`
 - Under those drives is a quieter row for each drive of the person's that is not added on this
   computer, with its name and `Hosted by` the name of its keeper where Kotton gives one. A click on
   it asks Kotton for its own card that adds the drive, and nothing else. Files is told nothing of
@@ -26,12 +26,12 @@ store: its tests run against a stand-in for one.
 - New drive, under the drives, asks Kotton for its own card to make a drive on, and Drive settings,
   beside the path in a drive, whether this computer or a host keeps it, for its card of that drive,
   which is where a drive that a host keeps is ejected. Files gives Kotton nothing with either and is
-  told nothing of the card. A new name is shown once Kotton says that the drives changed. The one drive that is new at the first such word after New drive is
-  opened, unless something in the window was pressed since. A drive made in any other way is a row,
-  and the window stays where it was. An ask that is not taken is said at the bottom of the window.
-  The Tab key goes between the drives that are not added, those two, New folder and the Cancel of a
-  move or a copy to another drive, and in the picker of one through all that can be pressed. Enter
-  or Space presses the one it is on.
+  told nothing of the card. A new name is shown once Kotton says that the drives changed. The one
+  drive that is new at the first such word after New drive is opened, unless something in the window
+  was pressed since. A drive made in any other way is a row, and the window stays where it was. An
+  ask that is not taken is said at the bottom of the window. The Tab key goes between the drives
+  that are not added, those two, New folder and the Cancel of a move or a copy to another drive, and
+  in the picker of one through all that can be pressed. Enter or Space presses the one it is on.
 - A click on a drive opens its top folder, and its name is above the list. Where Kotton cannot say
   what a drive is, its row has the name `Drive`, and its place in the order where there are more of
   those, and nothing is said of it.
@@ -165,9 +165,9 @@ tells an app where the person is.
   already copied stay, and the one in flight is not kept.
 - Make, rename or change a drive by itself.
 - Share or search.
-- Reach anything by the keyboard but a drive that is not added, New drive, Drive settings, New folder,
-  the picker, the field of a name and the Cancel of a move or a copy, so no menu. The compositor gives an app's window the keys,
-  and no element in it but a text field the focus.
+- Reach anything by the keyboard but a drive that is not added, New drive, Drive settings, New
+  folder, the picker, the field of a name and the Cancel of a move or a copy, so no menu. The
+  compositor gives an app's window the keys, and no element in it but a text field the focus.
 - See a change to the folder by itself. The contract tells an app of no change to its files,
   and the compositor sends no focus event, so the list waits for a click or a key.
 - Show the dark theme under a compositor that leaves every window's `prefers-color-scheme` at

@@ -850,7 +850,7 @@ fn the_window_brought_to_the_front_asks_what_each_drive_is_again() {
 }
 
 #[test]
-fn no_word_drawn_says_vault_storage_or_mailbox() {
+fn no_word_drawn_is_one_that_files_does_not_use() {
     for source in [
         include_str!("../words.rs"),
         include_str!("../view.rs"),
@@ -861,7 +861,9 @@ fn no_word_drawn_says_vault_storage_or_mailbox() {
         let is_code = |line: &&str| !line.trim_start().starts_with(['/', '#']);
         for line in source.lines().filter(is_code) {
             let line = line.to_lowercase();
-            for word in ["vault", "storage", "mailbox", "kept by"] {
+            for word in [
+                "vault", "storage", "mailbox", "kept by", "backup", "safe", "synced", "cloud",
+            ] {
                 assert!(!line.contains(word), "{line}");
             }
         }

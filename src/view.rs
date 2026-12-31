@@ -122,7 +122,9 @@ pub fn Files() -> Element {
                 Deleted {}
             } else if state(|s| s.has_nothing()) {
                 div { class: "main",
-                    div { class: "empty", div { "{words::NO_DRIVES}" } }
+                    if state(|s| s.waiting().is_empty()) {
+                        div { class: "empty", div { "{words::NO_DRIVES}" } }
+                    }
                 }
             } else {
                 Folder {}

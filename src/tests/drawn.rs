@@ -637,6 +637,22 @@ fn a_drive_that_waits_is_a_quieter_row_under_the_drives() {
 }
 
 #[test]
+fn no_drives_yet_is_said_only_where_none_waits_either() {
+    HELD.set(0);
+    for waits in [true, false] {
+        WAITS.set(waits);
+        mutate(|s| {
+            s.look(&Tree, true);
+            s.read_waiting(&Tree);
+        });
+        let drawn = as_it_is().drawn();
+        assert_eq!(drawn.contains("Photos"), waits);
+        assert_eq!(drawn.contains(words::NO_DRIVES), !waits);
+    }
+    HELD.set(1);
+}
+
+#[test]
 fn a_press_on_a_drive_that_waits_asks_for_its_card_and_draws_nothing_of_it() {
     drop(waited());
     let sheet = as_it_is();
