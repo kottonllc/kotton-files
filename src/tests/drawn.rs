@@ -19,7 +19,9 @@ use kotton_sdk::look;
 use crate::choices::{Does, WAIT};
 use crate::drives::Dir;
 use crate::screen::{Go, Screen, Up};
-use crate::store::{Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, HELD, NAMED, OUTSIDE, TAKES};
+use crate::store::{
+    Tree, ASKED_AFTER, CALLS, CUT_SHORT, DRAWS, HELD, NAMED, OUTSIDE, TAKES, WAITS,
+};
 use crate::view::{input, launch, mutate, state, Files};
 use crate::{style, words};
 
@@ -323,7 +325,8 @@ fn a_file_cut_short_is_asked_after_the_first_draw_and_drawn_until_the_next_click
         let sheet = Shown(Rc::default());
         launch(sheet.0.clone());
         let asks = ASKED_AFTER.take();
-        assert!(matches!(asks[..], [drawn] if drawn > 0), "{asks:?}");
+        // It, and the drives that wait.
+        assert!(asks.len() == 2 && !asks.contains(&0), "{asks:?}");
         let drawn = sheet.drawn();
         assert_eq!(drawn.contains(words::CUT_SHORT), cut_short);
         assert_eq!(drawn.contains("strip"), cut_short);
@@ -589,6 +592,75 @@ fn the_new_drive_row_is_under_the_drives_and_above_trash() {
         }
     }
     HELD.set(1);
+}
+
+/// The window as Files starts, with two drives that wait.
+fn waited() -> Shown {
+    WAITS.set(true);
+    let sheet = Shown(Rc::default());
+    launch(sheet.0.clone());
+    sheet
+}
+
+#[test]
+fn the_first_draw_is_made_before_the_drives_that_wait_are_asked_for() {
+    let sheet = waited();
+    let patches = sheet.0 .0.borrow().clone();
+    let says = |patch: &Vec<u8>, name| String::from_utf8_lossy(patch).contains(name);
+    assert!(says(&patches[0], "a.txt") && !says(&patches[0], "Photos"));
+    assert!(patches[1..].iter().any(|patch| says(patch, "Photos")));
+    WAITS.set(false);
+}
+
+#[test]
+fn a_drive_that_waits_is_a_quieter_row_under_the_drives() {
+    let _ = waited();
+    HELD.set(3);
+    let drawn = in_order(&window(Go::Folder(String::new())));
+    let at = |says: &str| drawn.iter().position(|d| d == says).unwrap();
+    let rows = drawn.iter().filter(|says| says.starts_with("side-row"));
+    let rows: Vec<_> = rows.map(|row| row.replace(" chosen", "")).collect();
+    let mut expected = vec!["side-row drive"; 3];
+    expected.extend(["side-row drive waiting"; 2]);
+    expected.extend(["side-row new", "side-row last"]);
+    assert_eq!(rows, expected);
+    // Its name and its keeper's are all it says, and where none is named, its name alone.
+    let words = drawn[at("side-row drive waiting")..at("side-row new")].iter();
+    let words: Vec<_> = words
+        .filter(|says| says.starts_with(char::is_uppercase))
+        .collect();
+    assert_eq!(words, ["Photos", "Hosted by Harbour", "Papers"]);
+    let sheet = style::css();
+    assert!(sheet.contains(".waiting{color:var(--quiet)}"));
+    HELD.set(1);
+    WAITS.set(false);
+}
+
+#[test]
+fn a_press_on_a_drive_that_waits_asks_for_its_card_and_draws_nothing_of_it() {
+    drop(waited());
+    let sheet = as_it_is();
+    let hears = sheet.hearing("click");
+    let was = state(|s| s.path());
+    let mut asked = 0;
+    for id in hears {
+        let (read, drawn) = after(&sheet, dom("click", id));
+        if read == ["ask_add_drive"] {
+            asked += 1;
+            // The sheet's Kotton takes no ask, and nothing is said of that either.
+            assert!(!drawn.contains("alertdialog") && !drawn.contains("strip"));
+        }
+    }
+    assert_eq!(asked, 2);
+    assert_eq!(state(|s| s.path()), was);
+
+    // Tab is on them before New drive, and Enter presses them.
+    mutate(|s| _ = s.pointed());
+    for asked in ["ask_add_drive", "ask_add_drive", "ask_new_drive"] {
+        after(&sheet, key("Tab", false));
+        assert_eq!(after(&sheet, key("Enter", false)).0, [asked]);
+    }
+    WAITS.set(false);
 }
 
 #[test]

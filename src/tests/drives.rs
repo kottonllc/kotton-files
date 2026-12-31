@@ -2,7 +2,7 @@
 //! What Files does over more than one drive.
 
 use super::*;
-use crate::drives::same;
+use crate::drives::{same, Waiting};
 
 pub(super) const SECOND: Dir = Dir(2);
 const THIRD: Dir = Dir(3);
@@ -452,17 +452,84 @@ fn drives_changed_adds_a_row_and_keeps_the_open_drive_open() {
     screen.press(&tree, "Notes");
     screen.press(&tree, A);
     assert_eq!(names_in(&screen), [HOME, words::DELETED]);
-    assert_eq!(calls(&tree, || _ = screen.told_drives(&tree)), ["drives"]);
+    assert_eq!(
+        calls(&tree, || _ = screen.told_drives(&tree)),
+        ["available_drives", "drives"]
+    );
     assert!(!screen.told_drives(&tree), "nothing had changed");
 
     // Also where it comes before the open one.
     tree.drives.borrow_mut().insert(0, made);
     let made = calls(&tree, || assert!(screen.told_drives(&tree)));
-    assert_eq!(made, ["drives", "deleted"], "the open folder is not listed");
+    assert_eq!(
+        made,
+        ["available_drives", "drives", "deleted"],
+        "the open folder is not listed"
+    );
     assert_eq!(names_in(&screen), [SCRATCH, HOME, words::DELETED]);
     let open = (screen.window.dir(), screen.window.folder());
     assert_eq!(open, (FIRST, "Notes"));
     assert_eq!(screen.window.chosen().unwrap().0.path, A);
+}
+
+fn photos() -> Waiting {
+    Waiting {
+        drive: 7,
+        name: "Photos".to_owned(),
+        keeper: Some("Harbour".to_owned()),
+    }
+}
+
+#[test]
+fn a_drive_that_waits_is_asked_for_by_its_number_and_nothing_else_happens() {
+    let tree = two(&["Notes/", A], &[]);
+    tree.waiting.borrow_mut().push(photos());
+    let mut screen = started(&tree);
+    assert!(screen.waiting().is_empty(), "the first look asks for none");
+    assert!(screen.read_waiting(&tree) && !screen.read_waiting(&tree));
+    assert_eq!(screen.waiting(), [photos()]);
+    let rows = names_in(&screen);
+    assert_eq!(rows, [HOME, SCRATCH, words::DELETED], "it is not a drive");
+
+    screen.press(&tree, "Notes");
+    for unasked in [None, Some("permission denied: no click")] {
+        tree.unasked.set(unasked);
+        let add = Does::AddDrive(7);
+        let made = calls(&tree, || screen.act(&tree, add, Instant::now));
+        assert_eq!(made, ["ask_add_drive"]);
+        assert!(screen.foot().lines.is_empty() && screen.question().is_none());
+        assert_eq!(open_in(&screen), (FIRST, "Notes"));
+        assert_eq!(screen.waiting(), [photos()], "it waits until Kotton says");
+    }
+    assert_eq!(*tree.added.borrow(), [7, 7]);
+}
+
+#[test]
+fn a_drive_that_was_added_is_a_row_as_any_other_and_ejected_waits_again() {
+    let tree = two(&["Notes/", A], &[]);
+    let added = tree.drives.borrow_mut().pop().unwrap();
+    tree.waiting.borrow_mut().push(photos());
+    let mut screen = started(&tree);
+    // Kotton's word is also of a change to these alone.
+    assert!(screen.told_drives(&tree) && !screen.told_drives(&tree));
+    screen.act(&tree, Does::AddDrive(7), Instant::now);
+
+    tree.waiting.take();
+    tree.drives.borrow_mut().push(added);
+    assert!(screen.told_drives(&tree));
+    assert!(screen.waiting().is_empty());
+    assert_eq!(names_in(&screen), [HOME, SCRATCH, words::DELETED]);
+    assert_eq!(
+        open_in(&screen),
+        (FIRST, ""),
+        "the window stays where it was"
+    );
+
+    tree.drives.borrow_mut().pop();
+    tree.waiting.borrow_mut().push(photos());
+    assert!(screen.told_drives(&tree));
+    assert_eq!(names_in(&screen), [HOME, words::DELETED]);
+    assert_eq!(screen.waiting(), [photos()]);
 }
 
 /// Two drives of which the second is not made yet, with a file of the first selected, once New drive
@@ -493,7 +560,7 @@ fn the_drive_just_made_is_opened() {
     let (tree, mut screen, made) = new_drive_pressed();
     tree.drives.borrow_mut().push(made);
     let read = calls(&tree, || assert!(screen.told_drives(&tree)));
-    assert_eq!(read, ["drives", "list", "deleted"]);
+    assert_eq!(read, ["available_drives", "drives", "list", "deleted"]);
     assert_eq!(names_in(&screen), [HOME, SCRATCH, words::DELETED]);
     assert_eq!(open_in(&screen), (SECOND, ""));
     assert_eq!(names(&screen.window), ["b.txt"]);
@@ -513,7 +580,11 @@ fn the_drive_just_made_is_opened() {
     screen.act(&tree, Does::NewDrive, Instant::now);
     tree.drives.borrow_mut().push(made[0].clone());
     let read = calls(&tree, || assert!(screen.told_drives(&tree)));
-    assert_eq!(read, ["drives", "list", "deleted"], "and is listed once");
+    assert_eq!(
+        read,
+        ["available_drives", "drives", "list", "deleted"],
+        "and is listed once"
+    );
     assert_eq!(names(&screen.window), ["a.txt"]);
 }
 
@@ -746,9 +817,15 @@ fn the_window_brought_to_the_front_asks_what_each_drive_is_again() {
     // Kotton has not told Files of this.
     tree.drives.borrow_mut()[0].facts = Some(facts(KeeperKind::OwnComputer, Some("Attic")));
     tree.of.take();
-    let made = calls(&tree, || assert!(screen.look(&tree, false)));
+    let made = calls(&tree, || assert!(screen.look_again(&tree)));
     let asked = [
-        "drives", "transfer", "outside", "outside", "deleted", "list",
+        "available_drives",
+        "drives",
+        "transfer",
+        "outside",
+        "outside",
+        "deleted",
+        "list",
     ];
     assert_eq!(made, asked);
     assert_eq!(says(&screen), "Hosted by Attic");

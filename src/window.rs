@@ -6,7 +6,7 @@ use std::rc::Rc;
 use kotton_sdk::fs::Transfer;
 
 use crate::deleted::Kept;
-use crate::drives::{Dir, Drive};
+use crate::drives::{Dir, Drive, Waiting};
 use crate::outside::{At, Standing};
 use crate::words;
 
@@ -25,6 +25,8 @@ pub trait Store {
     /// The drives, in the order Kotton gives them. One that was there when this was last asked has
     /// the [`Dir`] it had.
     fn drives(&self) -> Vec<Drive>;
+    /// The person's drives that are not added on this computer, in the order Kotton gives them.
+    fn available_drives(&self) -> Vec<Waiting>;
     /// The first [`PAGE`] entries of a folder, or those after one, in the order of the bytes
     /// of their names. Fewer are the last.
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String>;
@@ -65,6 +67,9 @@ pub trait Store {
     /// Ask that Kotton show its own card for making a drive. An answer of `Ok` says that it was
     /// asked and no more.
     fn ask_new_drive(&self) -> Result<(), String>;
+    /// Ask that Kotton show its own card for adding one of the
+    /// [`available_drives`](Self::available_drives). An answer of `Ok` says the same.
+    fn ask_add_drive(&self, drive: u32) -> Result<(), String>;
     /// Ask that Kotton show its own card for a drive. An answer of `Ok` says the same.
     fn ask_drive_settings(&self, dir: Dir) -> Result<(), String>;
     /// How each file of the drive stands that was asked for since Files started.

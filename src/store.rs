@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use kotton_sdk::fs::{self, Directory, OutsideFile, PutBackAsk, Transfer, TransferDirection};
 
 use crate::deleted::Kept;
-use crate::drives::{same, Dir, Drive, Facts};
+use crate::drives::{same, Dir, Drive, Facts, Waiting};
 use crate::outside::{At, Standing};
 use crate::window::{Entry, Store, PAGE};
 use crate::words;
@@ -84,6 +84,11 @@ impl Store for Tree {
             }
             drives
         })
+    }
+
+    fn available_drives(&self) -> Vec<Waiting> {
+        let waiting = fs::available_drives().into_iter();
+        waiting.map(Waiting::from).collect()
     }
 
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
@@ -209,6 +214,10 @@ impl Store for Tree {
 
     fn ask_new_drive(&self) -> Result<(), String> {
         fs::ask_new_drive().inspect_err(|_| eprintln!("files: ask-new-drive: not asked"))
+    }
+
+    fn ask_add_drive(&self, drive: u32) -> Result<(), String> {
+        fs::ask_add_drive(drive).inspect_err(|_| eprintln!("files: ask-add-drive: not asked"))
     }
 
     fn ask_drive_settings(&self, dir: Dir) -> Result<(), String> {

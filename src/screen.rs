@@ -9,7 +9,7 @@ use kotton_sdk::fs::{OutsideState, Transfer, TransferDirection, TransferState};
 use crate::across::{Picker, Places, Sent};
 use crate::choices::{self, Choice, Does, WAIT};
 use crate::deleted::{Deleted, Picked};
-use crate::drives::{self, Dir, Drive, Facts};
+use crate::drives::{self, Dir, Drive, Facts, Waiting};
 use crate::outside::{is_open, is_opened_outside, At, Ended, Heard, Outside};
 use crate::rename::Renaming;
 use crate::window::{above, Chosen, End, Entry, Store, Window};
@@ -98,6 +98,8 @@ pub struct Screen {
     pub deleted: Option<Deleted>,
     /// The person's drives, in the order Kotton gives them.
     drives: Vec<Drive>,
+    /// Those that are not added on this computer.
+    waiting: Vec<Waiting>,
     /// Whether this app may see what was deleted.
     sees_deleted: bool,
     /// Whether the last ask about that failed, and said neither.
@@ -202,11 +204,25 @@ impl Screen {
         true
     }
 
+    /// Read which drives wait to be added, and say whether that changed.
+    pub fn read_waiting(&mut self, store: &impl Store) -> bool {
+        let waiting = store.available_drives();
+        let changed = waiting != self.waiting;
+        self.waiting = waiting;
+        changed
+    }
+
+    /// The drives that wait to be added, in the order Kotton gives them.
+    pub fn waiting(&self) -> &[Waiting] {
+        &self.waiting
+    }
+
     /// Kotton said that the drives changed. Read them, and Trash where that is what the window
     /// shows. Says whether any of it changed.
     pub fn told_drives(&mut self, store: &impl Store) -> bool {
+        let waiting = self.read_waiting(store);
         if !self.read_drives(store) {
-            return false;
+            return waiting;
         }
         // A file of a drive that is gone is no longer told of.
         self.hear_outside(store, &[]);
@@ -504,6 +520,8 @@ impl Screen {
                 self.awaits_drive = asked.is_ok();
                 self.unasked = asked.err().map(|_| words::no_new_drive());
             }
+            // Why no card came is not said: the row is there to press again.
+            (_, Does::AddDrive(drive)) => _ = store.ask_add_drive(drive),
             (_, Does::DriveSettings) => self.ask_settings(store),
             (_, Does::MoveTo | Does::CopyTo) => self.pick_place(does),
             (_, Does::Rename) => self.begin_rename(),
@@ -1071,7 +1089,8 @@ impl Screen {
         let settings = self.has_settings().then_some(Does::DriveSettings);
         let stops = self.can_stop().then_some(Does::StopTransfer);
         let folder = self.makes_folders().then_some(Does::NewFolder);
-        let first = std::iter::once(Does::NewDrive);
+        let waiting = self.waiting.iter().map(|w| Does::AddDrive(w.drive));
+        let first = waiting.chain(std::iter::once(Does::NewDrive));
         first.chain(settings).chain(folder).chain(stops).collect()
     }
 
@@ -1139,6 +1158,11 @@ impl Screen {
     pub fn listings(&self) -> u64 {
         let shown = self.deleted.as_ref().map_or(0, Deleted::listings);
         self.window.listings() + self.left + shown
+    }
+
+    /// [`look`](Self::look) as the person turns to the window, and at the drives that wait too.
+    pub fn look_again(&mut self, store: &impl Store) -> bool {
+        self.read_waiting(store) | self.look(store, false)
     }
 
     /// Read which drives there are and what each is, how the transfer and the files open in another

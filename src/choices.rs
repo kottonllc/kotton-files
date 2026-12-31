@@ -31,6 +31,8 @@ pub enum Does {
     Cancel,
     /// Ask Kotton for its own card to make a drive on.
     NewDrive,
+    /// Ask Kotton for its own card to add this drive, which waits.
+    AddDrive(u32),
     /// Ask Kotton for its own card of the open drive.
     DriveSettings,
     /// Open the picker of another drive for it to be moved to, or for a copy.

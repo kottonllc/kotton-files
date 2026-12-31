@@ -16,6 +16,7 @@ use kotton_sdk::state::register_rerender;
 use crate::across::Places;
 use crate::choices::{Choice, Does};
 use crate::deleted::Kept;
+use crate::drives::Waiting;
 use crate::outside::At;
 use crate::rename::Renaming;
 use crate::screen::{Foot, Go, Question, Screen, Side, Up};
@@ -36,9 +37,9 @@ pub fn launch(surface: SurfaceRef) {
     init_vdom(surface.clone(), Files);
     register_rerender(rerender);
     commit_component(&surface, Files);
-    let mut cut_short = false;
-    mutate(|screen| cut_short = screen.hear_cut_short(&Tree));
-    if cut_short {
+    let mut changed = false;
+    mutate(|screen| changed = screen.hear_cut_short(&Tree) | screen.read_waiting(&Tree));
+    if changed {
         rerender();
     }
 }
@@ -55,7 +56,7 @@ pub fn input(surface: &dyn SurfaceSink, event: InputEvent) {
     };
     match &event {
         // Nothing tells an app that a folder changed, so Files looks when the person turns to it.
-        InputEvent::Focus => mutate(|screen| changed = screen.look(&Tree, false)),
+        InputEvent::Focus => mutate(|screen| changed = screen.look_again(&Tree)),
         // The kit gives no listener a key.
         InputEvent::Key(key) if key.pressed && key.code == "Escape" => {
             mutate(|screen| changed = screen.escape());
@@ -157,10 +158,56 @@ fn Sidebar() -> Element {
                 for side in drives {
                     SideRow { key: "{side.to:?}", side: side.clone() }
                 }
+                for waiting in state(|s| s.waiting().to_vec()) {
+                    WaitingRow { key: "{waiting.drive}", waiting: waiting.clone() }
+                }
             }
             NewDrive {}
             for side in trash {
                 SideRow { key: "{side.to:?}", side: side.clone() }
+            }
+        }
+    }
+}
+
+/// A drive that is not added on this computer. A press asks for the card of Kotton's own that adds
+/// it.
+#[component]
+fn WaitingRow(waiting: Waiting) -> Element {
+    let Waiting {
+        drive,
+        name,
+        keeper,
+    } = waiting;
+    let on = on_stop(Does::AddDrive(drive));
+    let says = keeper.as_deref().map(words::hosted);
+    let title = titled(&name, says.as_deref());
+    rsx! {
+        div {
+            class: "side-row drive waiting{on}",
+            role: "button",
+            tabindex: "0",
+            title,
+            onclick: move |_| act(Does::AddDrive(drive)),
+            Icon { shape: Shape::Waiting }
+            Named { name, says }
+        }
+    }
+}
+
+/// What a row of the sidebar says when the pointer rests on it.
+fn titled(name: &str, says: Option<&str>) -> String {
+    says.map_or(name.to_owned(), |says| format!("{name}\n{says}"))
+}
+
+/// The name in a row of the sidebar, and what is said under it.
+#[component]
+fn Named(name: String, #[props(!optional)] says: Option<String>) -> Element {
+    rsx! {
+        div { class: "words",
+            Name { name, ending: words::SHORT_ENDING }
+            if let Some(says) = says {
+                div { class: "under", "{says}" }
             }
         }
     }
@@ -202,9 +249,7 @@ fn SideRow(side: Side) -> Element {
     let kind = if to == Go::Deleted { "last" } else { "drive" };
     let shape = Shape::of(&to, away);
     let chosen = if here { " chosen" } else { "" };
-    let title = says
-        .as_ref()
-        .map_or(name.clone(), |says| format!("{name}\n{says}"));
+    let title = titled(&name, says.as_deref());
     rsx! {
         div {
             class: "side-row {kind}{chosen}",
@@ -214,12 +259,7 @@ fn SideRow(side: Side) -> Element {
             "aria-current": if here { "page" } else { "false" },
             onclick: move |_| update(|s| s.go(&Tree, &to)),
             Icon { shape }
-            div { class: "words",
-                Name { name, ending: words::SHORT_ENDING }
-                if let Some(says) = says {
-                    div { class: "under", "{says}" }
-                }
-            }
+            Named { name, says }
         }
     }
 }
@@ -859,9 +899,11 @@ enum Shape {
     Pencil,
     Dots,
     Up,
-    // Those of the sidebar: a drive this device keeps, one kept elsewhere, a new one, and Trash.
+    // Those of the sidebar: a drive this device keeps, one kept elsewhere, one that waits to be
+    // added, a new one, and Trash.
     Drive,
     Drives,
+    Waiting,
     Plus,
     Bin,
 }
@@ -910,6 +952,10 @@ impl Shape {
             Shape::Drives => line(
                 "M8 13H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3M10 10h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z",
             ),
+            Shape::Waiting => {
+                let (d, fill, _, width) = Shape::Drives.drawn(p);
+                (d, fill, p.quiet, width)
+            }
             Shape::Plus => line("M12 5v14M5 12h14"),
             Shape::Bin => line("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"),
         }

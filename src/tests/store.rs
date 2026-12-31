@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use kotton_sdk::fs::{KeeperKind, OutsideState, Transfer};
 
 use crate::deleted::Kept;
-use crate::drives::{Dir, Drive, Facts};
+use crate::drives::{Dir, Drive, Facts, Waiting};
 use crate::outside::{At, Standing};
 use crate::window::{Entry, Store};
 
@@ -16,6 +16,8 @@ pub struct Tree;
 thread_local! {
     /// How many drives there are.
     pub static HELD: Cell<u32> = const { Cell::new(DRIVES) };
+    /// Whether two more wait to be added: `Photos`, whose keeper is named, and `Papers`.
+    pub static WAITS: Cell<bool> = const { Cell::new(false) };
     /// What the first is called in place of its own name.
     pub static NAMED: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// How `a.txt` stands in another program, if it was asked for.
@@ -28,7 +30,7 @@ thread_local! {
     pub static CALLS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     /// How many patches were drawn.
     pub static DRAWS: Cell<usize> = const { Cell::new(0) };
-    /// For each ask about a file cut short, how many were drawn before it.
+    /// For each ask about a file cut short, or for the drives that wait, how many were drawn before it.
     pub static ASKED_AFTER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -71,6 +73,23 @@ impl Store for Tree {
     fn drives(&self) -> Vec<Drive> {
         note("drives");
         (1..=HELD.get()).map(drive).collect()
+    }
+
+    fn available_drives(&self) -> Vec<Waiting> {
+        note("available_drives");
+        ASKED_AFTER.with_borrow_mut(|asks| asks.push(DRAWS.get()));
+        let waiting = |drive, name: &str, keeper: Option<&str>| Waiting {
+            drive,
+            name: name.to_owned(),
+            keeper: keeper.map(str::to_owned),
+        };
+        let two = || {
+            vec![
+                waiting(7, "Photos", Some("Harbour")),
+                waiting(4, "Papers", None),
+            ]
+        };
+        WAITS.get().then(two).unwrap_or_default()
     }
 
     fn list(&self, _: Dir, _: &str, _: Option<&str>) -> Result<Vec<Entry>, String> {
@@ -171,6 +190,11 @@ impl Store for Tree {
 
     fn ask_new_drive(&self) -> Result<(), String> {
         note("ask_new_drive");
+        no()
+    }
+
+    fn ask_add_drive(&self, _: u32) -> Result<(), String> {
+        note("ask_add_drive");
         no()
     }
 
