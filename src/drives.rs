@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The person's drives, as Kotton says what each is.
 
-use kotton_sdk::fs::{DriveFacts, KeeperKind};
+use kotton_sdk::fs::{AvailableDrive, DriveFacts, KeeperKind};
 
 /// A drive, by the directory of it that Files holds. The number is Files' own: it goes on being of
 /// that drive while Files runs, also where the drive is renamed, and none is given twice. The
@@ -51,6 +51,26 @@ pub struct Drive {
     pub facts: Option<Facts>,
     /// Whether Files may write in it.
     pub writes: bool,
+}
+
+/// A drive of the person's that is not added on this computer, so Files holds no directory of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// What Kotton is asked to add it by.
+    pub drive: u32,
+    pub name: String,
+    /// The keeper's name, where one was given.
+    pub keeper: Option<String>,
+}
+
+impl From<AvailableDrive> for Waiting {
+    fn from(told: AvailableDrive) -> Waiting {
+        Waiting {
+            drive: told.drive,
+            name: told.name,
+            keeper: told.keeper,
+        }
+    }
 }
 
 /// What a drive is called. One that Kotton cannot describe goes by its directory's label, and where

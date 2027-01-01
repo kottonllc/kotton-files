@@ -10,7 +10,7 @@ use crate::deleted::Kept;
 use crate::drives::Facts;
 use crate::outside::At;
 
-/// All that the window says where the person has no drive.
+/// All that the window says where the person has no drive, added or not.
 pub const NO_DRIVES: &str = "No drives yet.";
 pub const EMPTY: &str = "Nothing here yet.";
 /// What the screen of deleted files is called.
@@ -23,10 +23,15 @@ pub const GONE: &str = "This file is no longer here.";
 pub fn hosted_by(drive: &Facts) -> String {
     match (drive.kept_by, &drive.keeper) {
         (KeeperKind::ThisDevice, _) => "Only on this computer".to_owned(),
-        (_, Some(keeper)) => format!("Hosted by {keeper}"),
+        (_, Some(keeper)) => hosted(keeper),
         (KeeperKind::OwnComputer, None) => "Hosted by your computer".to_owned(),
         (KeeperKind::Host, None) => "Hosted by someone else’s computer".to_owned(),
     }
+}
+
+/// Where a drive is whose keeper has that name.
+pub fn hosted(keeper: &str) -> String {
+    format!("Hosted by {keeper}")
 }
 
 /// The most characters of a deleted file's folder that its row says. The limit is fixed, because

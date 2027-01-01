@@ -17,7 +17,7 @@ use kotton_sdk::look;
 
 use crate::choices::{self, Does};
 use crate::deleted::{Deleted, Kept, Picked, TRIES};
-use crate::drives::{Dir, Drive, Facts};
+use crate::drives::{Dir, Drive, Facts, Waiting};
 use crate::outside::{is_opened_outside, At, Standing};
 use crate::screen::{Go, Screen, Up, TWICE};
 use crate::window::{Body, Chosen, End, Entry, Store, Window, NAMES, PAGE, STEP};
@@ -34,6 +34,10 @@ struct Tree {
     others: Vec<Tree>,
     /// Which drives there are, and what Kotton says of each.
     drives: RefCell<Vec<Drive>>,
+    /// Those that are not added.
+    waiting: RefCell<Vec<Waiting>>,
+    /// The number of each that was asked to be added, in order.
+    added: RefCell<Vec<u32>>,
     paths: RefCell<Vec<String>>,
     /// Answered instead, while it is set.
     broken: Cell<Option<&'static str>>,
@@ -163,6 +167,11 @@ impl Store for Tree {
     fn drives(&self) -> Vec<Drive> {
         self.calls.borrow_mut().push("drives");
         self.drives.borrow().clone()
+    }
+
+    fn available_drives(&self) -> Vec<Waiting> {
+        self.calls.borrow_mut().push("available_drives");
+        self.waiting.borrow().clone()
     }
 
     fn list(&self, dir: Dir, folder: &str, after: Option<&str>) -> Result<Vec<Entry>, String> {
@@ -365,6 +374,12 @@ impl Store for Tree {
 
     fn ask_new_drive(&self) -> Result<(), String> {
         self.calls.borrow_mut().push("ask_new_drive");
+        self.unasked.get().map_or(Ok(()), |why| Err(why.to_owned()))
+    }
+
+    fn ask_add_drive(&self, drive: u32) -> Result<(), String> {
+        self.calls.borrow_mut().push("ask_add_drive");
+        self.added.borrow_mut().push(drive);
         self.unasked.get().map_or(Ok(()), |why| Err(why.to_owned()))
     }
 

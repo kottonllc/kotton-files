@@ -39,6 +39,7 @@ const SHEET: &str = "\
 .drives{flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;\
 gap:var(--gap-small)}
 .drive{height:var(--drive-height)}
+.waiting{color:var(--quiet)}
 .new{color:var(--accent);font-weight:var(--weight-strong);white-space:nowrap}
 .stop{outline:var(--ring) solid var(--accent)}
 .words{flex:1 1 auto;min-width:0}
